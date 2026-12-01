@@ -1,0 +1,38 @@
+name: CI memory-card-studio-dev
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: memory-card-studio-dev
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installa dipendenze
+        run: npm install --no-audit --no-fund
+
+      - name: Verifica file golden binari
+        run: |
+          cd tests/golden/export
+          sha256sum -c SHA256SUMS
+
+      - name: Controllo dei tipi (TypeScript)
+        run: npm run typecheck
+
+      - name: Test (unitari e confronti con tests/golden)
+        run: npm test
