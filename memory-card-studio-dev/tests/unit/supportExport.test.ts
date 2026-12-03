@@ -121,10 +121,55 @@ test('3MF: XML, oggetti, componenti, trasformazione, colori e rilettura per i tr
   }
 });
 
-test('esportazione rifiutata per supporti non validi o senza parti', () => {
-  const s = mk('x', 'tavolo');
-  assert.throws(() => buildSupportStls({ ...s, components: { ...s.components, valid: false } }), /rifiutata/);
+test('esportazione rifiutata: parti alterate, mesh non valide, colore, volume di stampa, nessuna parte', async () => {
+  const s = mk('x', 'parete');
+  const withPart = (i: number, patch: (m: Mesh) => Mesh | undefined, color?: string): NamedSupport => ({
+    ...s,
+    components: {
+      ...s.components,
+      valid: true, // il flag non basta: le mesh vengono ricontrollate
+      parts: s.components.parts.map((p, k) => (k === i ? { ...p, mesh: patch(p.mesh) ?? p.mesh, color: color ?? p.color } : p)),
+    },
+  });
+  const flip = (m: Mesh): Mesh => {
+    const tri = m.tri.slice();
+    for (let i = 0; i < tri.length; i += 3) [tri[i + 1], tri[i + 2]] = [tri[i + 2]!, tri[i + 1]!];
+    return { pos: m.pos, tri };
+  };
+  const cases: [string, NamedSupport][] = [
+    ['mesh aperta', withPart(0, (m) => ({ pos: m.pos, tri: m.tri.slice(3) }))],
+    ['NaN', withPart(1, (m) => { const pos = m.pos.slice(); pos[4] = NaN; return { pos, tri: m.tri }; })],
+    ['indice fuori intervallo', withPart(2, (m) => { const tri = m.tri.slice(); tri[0] = 99999; return { pos: m.pos, tri }; })],
+    ['facce rovesciate', withPart(3, flip)],
+    ['colore non valido', withPart(0, () => undefined, 'rosso')],
+    ['fuori dal volume di stampa', withPart(0, (m) => { const pos = m.pos.slice(); for (let i = 0; i < pos.length; i += 3) pos[i] = pos[i]! * 5; return { pos, tri: m.tri }; })],
+  ];
+  for (const [label, bad] of cases) {
+    assert.throws(() => buildSupportStls(bad), /rifiutata/, label);
+    assert.throws(() => buildSupportThreeMfFiles(bad), /rifiutata/, label);
+  }
   assert.throws(() => buildSupportThreeMfFiles({ ...s, components: { ...s.components, parts: [] } }), /nessuna parte/);
+  await assert.rejects(() => exportSupportZip([s, cases[0]![1]]), /rifiutata/);
+});
+
+test('3MF: unità in millimetri, tutti i vertici trasformati dentro il piatto 256 × 256 e centrati', () => {
+  for (const kind of ['tavolo', 'parete', 'cavalletto'] as const) {
+    const s = mk('Posizione', kind);
+    const model = buildSupportThreeMfFiles(s)['3D/3dmodel.model']!;
+    assert.ok(model.includes('unit="millimeter"'));
+    const m = /<item objectid="\d+" transform="1 0 0 0 1 0 0 0 1 ([^ ]+) ([^ ]+) ([^"]+)"\/>/.exec(model)!;
+    const [tx, ty, tz] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    assert.equal(tz, 0, 'appoggiato sul piatto (z = 0)');
+    const all = s.components.parts.map((_, i) => parseThreeMfObject(model, i + 2));
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+    for (const mesh of all) for (let i = 0; i < mesh.pos.length; i += 3) { xs.push(mesh.pos[i]! + tx); ys.push(mesh.pos[i + 1]! + ty); zs.push(mesh.pos[i + 2]!); }
+    assert.ok(Math.min(...xs) >= -1e-4 && Math.max(...xs) <= 256 + 1e-4, `${kind} X nel piatto`);
+    assert.ok(Math.min(...ys) >= -1e-4 && Math.max(...ys) <= 256 + 1e-4, `${kind} Y nel piatto`);
+    near(Math.min(...zs), 0, 1e-6);
+    near((Math.min(...xs) + Math.max(...xs)) / 2, 128, 1e-5);
+    near((Math.min(...ys) + Math.max(...ys)) / 2, 128, 1e-5);
+    near(Math.max(...zs), s.components.size[2], 1e-5);
+  }
 });
 
 test('ZIP: integrità, CRC, struttura per supporto, nomi sicuri e unici, LEGGIMI con avvertenze', async () => {

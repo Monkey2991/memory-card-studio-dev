@@ -5,8 +5,9 @@
  * `createZip`, `safeFileName`). Non esegue unioni booleane: ogni parte resta una shell chiusa a
  * sé, e i file lo dichiarano. Un STL per shell NON è un unico solido unito.
  */
+import { BED_SIZE } from '../geometry/supports/common.ts';
 import { layoutOnBed, type Layout, type LayoutOptions, type SupportComponents } from '../geometry/supports/components.ts';
-import { transformMesh } from '../geometry/meshTools.ts';
+import { transformMesh, validateMesh } from '../geometry/meshTools.ts';
 import type { Mesh } from '../geometry/mesh.ts';
 import { safeFileName } from './filename.ts';
 import { writeBinaryStl } from './stl.ts';
@@ -45,11 +46,22 @@ function uniqueName(base: string, used: Set<string>): string {
   return name;
 }
 
+/**
+ * Controlla le mesh stesse, senza fidarsi del campo `valid` (che chi chiama potrebbe aver alterato):
+ * finite, chiuse, senza spigoli anomali né triangoli degeneri, volume positivo, entro il piatto.
+ */
 function assertExportable(s: NamedSupport): void {
-  if (!s.components.valid) {
-    throw new Error(`Supporto "${s.name}": una parte non è una shell chiusa e valida, esportazione rifiutata.`);
-  }
   if (s.components.parts.length === 0) throw new Error(`Supporto "${s.name}": nessuna parte da esportare.`);
+  for (const p of s.components.parts) {
+    const r = validateMesh(p.mesh);
+    const ok = r.finite && r.watertight && r.nonManifoldEdges === 0 && r.degenerate === 0 && r.volume > 0;
+    if (!ok) throw new Error(`Supporto "${s.name}": la parte "${p.name}" non è una shell chiusa e valida, esportazione rifiutata.`);
+    if (!/^#[0-9a-fA-F]{6}$/.test(p.color)) throw new Error(`Supporto "${s.name}": colore non valido per la parte "${p.name}", esportazione rifiutata.`);
+    const b = r.bounds;
+    if (b[3] - b[0] > BED_SIZE || b[4] - b[1] > BED_SIZE || b[5] - b[2] > BED_SIZE) {
+      throw new Error(`Supporto "${s.name}": la parte "${p.name}" supera il volume di stampa (${BED_SIZE} mm), esportazione rifiutata.`);
+    }
+  }
 }
 
 const toThreeMfParts = (c: SupportComponents, meshes?: Mesh[]): ThreeMfPart[] =>

@@ -105,7 +105,10 @@ export interface SupportComponents {
   relation: PartRelation;
   /** Vero se tutte le parti sono shell chiuse e senza triangoli degeneri. */
   valid: boolean;
+  /** Tutte le avvertenze: quelle del modello geometrico più quelle della conversione. */
   warnings: string[];
+  /** Solo le avvertenze del modello geometrico (forme non rettangolari, geometria). */
+  modelWarnings: string[];
   info: string[];
 }
 
@@ -181,7 +184,7 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     `Ingombro: ${size.map((v) => v.toFixed(1)).join(' × ')} mm (X × Y × Z di stampa).`,
     ...parts.map((p) => `Parte "${p.name}": ${p.report.triangles} triangoli, ${p.report.volume.toFixed(1)} mm³.`),
   ];
-  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, valid, warnings, info };
+  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, valid, warnings, modelWarnings: [...model.warnings], info };
 }
 
 // ---------------------------------------------------------------------------------------------
