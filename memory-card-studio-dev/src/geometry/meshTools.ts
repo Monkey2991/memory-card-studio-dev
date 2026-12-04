@@ -187,3 +187,33 @@ export function mergeMeshes(meshes: readonly Mesh[]): Mesh {
   }
   return { pos, tri };
 }
+
+/**
+ * Salda i vertici coincidenti (entro 1e-5 mm, la stessa tolleranza di `isWatertight`) e scarta quelli
+ * non usati. Serve a ottenere una mesh indicizzata senza duplicati da pezzi costruiti separatamente.
+ * I triangoli degeneri dopo la saldatura vengono rimossi.
+ */
+export function weldVertices(mesh: Mesh): Mesh {
+  const remap = weld(mesh.pos);
+  const newIndex = new Map<number, number>();
+  const pos: number[] = [];
+  const tri: number[] = [];
+  const useVertex = (old: number): number => {
+    const id = remap[old]!;
+    let idx = newIndex.get(id);
+    if (idx === undefined) {
+      idx = newIndex.size;
+      newIndex.set(id, idx);
+      pos.push(mesh.pos[old * 3]!, mesh.pos[old * 3 + 1]!, mesh.pos[old * 3 + 2]!);
+    }
+    return idx;
+  };
+  for (let t = 0; t < mesh.tri.length; t += 3) {
+    const a = remap[mesh.tri[t]!]!;
+    const b = remap[mesh.tri[t + 1]!]!;
+    const c = remap[mesh.tri[t + 2]!]!;
+    if (a === b || b === c || a === c) continue;
+    tri.push(useVertex(mesh.tri[t]!), useVertex(mesh.tri[t + 1]!), useVertex(mesh.tri[t + 2]!));
+  }
+  return { pos: Float32Array.from(pos), tri: Uint32Array.from(tri) };
+}
