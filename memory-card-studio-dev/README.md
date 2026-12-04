@@ -83,3 +83,42 @@ Questi punti richiedono `npm install` e un browser: vanno fatti in una sessione 
 - `src/geometry/supports/components.ts`: aggiunto `modelWarnings` (avvertenze del solo modello geometrico). Nessun'altra modifica alla geometria.
 - Test: 335 in totale (12 nuovi in Fase 4: errori, parametri, avvisi, scena, integrazione fino allo ZIP, posizione/unità del 3MF).
 - Ancora da fare (richiede rete, dipendenze e browser): interfaccia di selezione e parametri, visualizzatore interattivo Three.js, pulsanti di esportazione, unione booleana con Manifold.
+
+### Fase 5 – modello 3D completo della card, con elementi grafici e supporti integrati
+**Nuove funzionalità** (tutte moduli puri, senza nuove dipendenze):
+- `src/geometry/polygonOps.ts` – operazioni 2D (`resolveFill`, `resolveRegions`, `intersectionArea`, `regionsArea`, `regionProfile`): regola di riempimento `nonzero`/`evenodd`, unione di contorni sovrapposti, sottrazione e intersezione, per arrangiamento planare (noding + numero di avvolgimento). I vertici che si toccano sono separati di 2 µm per ottenere solidi manifold.
+- `src/geometry/solids.ts` (`capAt`, `wallsOf`) e `meshTools.weldVertices` – pezzi elementari e saldatura dei vertici.
+- `src/geometry/cardMesh.ts` – **`buildCardSolid(model: CardModel)`**: dal modello di `buildModel` al solido reale. Non lancia eccezioni: `{ ok: true, solid } | { ok: false, errors }`.
+  - **Base**: contorno reale della forma (angoli arrotondati, cerchio, ovale, cuore, stella, arco…) estruso per `baseThickness`; una sola shell chiusa. Identica al 3MF di riferimento (860 triangoli, 20 338,22 mm³ per il progetto "Benvenuto al mondo").
+  - **Rilievo** (`mode: 'rilievo'`): prismi sopra la base, da `baseThickness` a `baseThickness + height`.
+  - **Inciso** (`'inciso'`): tasca profonda `engraveDepth` nella base (nessuna parte aggiunta, spessore invariato); le isole (es. dentro una "O") restano alla quota piena.
+  - **A filo** (`'filo'`): stessa tasca riempita da un intarsio del colore dell'elemento, a filo con la faccia superiore. *Interpretazione nostra: il formato dell'originale non è nei test d'oro.*
+  - Icone SVG, elementi del catalogo, testi, bordo e cornici: tutti passano dai percorsi di `CardModel.parts` (posizione, scala e rotazione degli elementi invariate).
+  - Parametri configurabili: `baseThickness`, `reliefHeight` (e `relief` per elemento), `engraveDepth`, `cornerRadius`, `shape`, `mode` per elemento.
+- `src/geometry/supports/assembly.ts` – montaggio e interferenze: `cardPlacement`, `placeCardInSupport` (card nella posizione d'uso), `checkSupportFit` (la card reale sta nello spazio previsto; nessuna interferenza card ↔ parti; compenetrazioni tra le parti del supporto), `prismOverlapVolume`. Ogni supporto dichiara ora `cardEnvelope` (campo **opzionale** di `SupportModel`, retrocompatibile): l'ingombro della card con spessore effettivo e gioco configurato.
+- `src/export/modelExport.ts` – `buildCardThreeMfFiles`, `buildCardStls`, **`exportModelZip({ solid, supports?, project?, date?, layout? })`**: `card/card.3mf`, `card/stl/NN_parte.stl`, una cartella per supporto, `piatto.3mf` (card + supporti sul piatto 256 × 256), `<progetto>.mcs.json` (formato invariato, se fornito), `LEGGIMI.txt`. Usa gli esportatori esistenti senza modificarli; rifiuta le parti non valide controllando le mesh vere. `supportExport.buildSupportFiles` è stata estratta da `exportSupportZip` (che resta invariata).
+- `src/app/modelWorkflow.ts` – **`planModel({ design, name, textPath, supports })`**: progetto → card reale → supporti (con `planSupport` della Fase 4, sulle dimensioni reali: spessore = base + rilievo più alto) → montaggio → verifiche. `checkCardExport` dà le verifiche della card. Mai "pronto per la stampa": le verifiche sono geometriche.
+
+**Controlli sulle mesh**: coordinate finite, triangoli degeneri, orientamento (volume positivo), superfici chiuse, spigoli non manifold, dimensioni in mm entro 256 mm, interferenze (rilievi sovrapposti, rilievo sopra un'incisione, elementi che sporgono dal contorno, card ↔ supporto). Errori bloccanti con testo comprensibile (es. "«Titolo» (inciso) esce dal contorno della card di 3,10 mm²"); avvisi per il resto.
+
+**Esempio**
+```ts
+const plan = planModel({ design, name: 'Benvenuto', textPath, supports: [{ kind: 'tavolo', color: '#2255aa' }] });
+if (!plan.ok) throw new Error(plan.errors.join('\n'));
+if (!plan.readiness.canExport) console.error(plan.readiness.summary);
+const { zip } = await exportModelZip({
+  solid: plan.solid,
+  supports: plan.supports.map((s) => ({ name: s.kind, components: s.components })),
+  project,
+});
+```
+
+**Limiti ancora presenti**
+- Nessuna unione booleana 3D (Manifold non è integrato): le parti restano shell separate che si toccano su facce piane (come nel 3MF di riferimento). Gli STL sono uno per shell e non formano un unico solido; il golden STL dell'originale è invece unito.
+- I rilievi dell'originale risultano ridotti di circa 0,01 mm per lato (volumi dell'1–2 % inferiori nel 3MF d'oro); i nostri seguono il contorno esatto. Le triangolazioni differiscono (la base è identica).
+- Un'incisione o un elemento a filo non può aprirsi sul bordo: è un errore, non viene tagliato. Un rilievo che sporge è solo un avviso (sbalzo nel vuoto).
+- Il controllo card ↔ supporto usa l'ingombro prismatico (spessore massimo), prudente ma non esatto sui rilievi.
+- Il testo dipende dal provider dei font (`TextPathProvider`); senza font gli elementi di testo non hanno geometria. Le foto non entrano nel 3D.
+- Due contorni che si toccano in un punto vengono separati di 2 µm; contorni più fini di ~0,1 µm non sono risolti.
+- Nessuna interfaccia e nessun visualizzatore Three.js (richiedono i sorgenti dell'UI, dipendenze e un browser).
+- Test: 388 in totale (53 nuovi in Fase 5).
