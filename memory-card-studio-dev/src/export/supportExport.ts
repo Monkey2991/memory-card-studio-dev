@@ -109,6 +109,27 @@ function readme(supports: NamedSupport[], dirs: string[], warnings: string[], pl
  * informazioni e avvertenze. I supporti non validi fanno fallire l'esportazione.
  */
 export async function exportSupportZip(supports: NamedSupport[], options: SupportZipOptions = {}): Promise<SupportZipResult> {
+  const built = await buildSupportFiles(supports, options);
+  const files = { ...built.files, 'LEGGIMI.txt': readme(supports, built.dirs, built.warnings, built.plate) };
+  const zip = await createZip(files);
+  return { zip, files: Object.keys(files), warnings: built.warnings, layout: built.layout };
+}
+
+export interface SupportFiles {
+  files: Record<string, Uint8Array<ArrayBuffer> | string>;
+  /** Cartelle (una per supporto, nell'ordine di ingresso). */
+  dirs: string[];
+  warnings: string[];
+  layout: Layout;
+  /** Vero se `piatto.3mf` è stato creato. */
+  plate: boolean;
+}
+
+/**
+ * Crea i file dei supporti (3MF e STL per cartella, e `piatto.3mf` se `options.plate !== false` e c'è più di
+ * un supporto che entra sul piatto) senza comprimerli: serve a chi li inserisce in uno ZIP più grande.
+ */
+export async function buildSupportFiles(supports: NamedSupport[], options: SupportZipOptions & { plate?: boolean } = {}): Promise<SupportFiles> {
   if (supports.length === 0) throw new Error('Nessun supporto da esportare.');
   supports.forEach(assertExportable);
 
@@ -133,8 +154,9 @@ export async function exportSupportZip(supports: NamedSupport[], options: Suppor
     for (const stl of buildSupportStls(s)) files[`${dir}/stl/${stl.name}`] = stl.data;
   }
 
-  const plate = supports.length > 1 && layout.ok;
-  if (supports.length > 1 && !layout.ok) warnings.push('piatto.3mf non creato: i supporti non entrano tutti nel piatto.');
+  const wantPlate = options.plate !== false;
+  const plate = wantPlate && supports.length > 1 && layout.ok;
+  if (wantPlate && supports.length > 1 && !layout.ok) warnings.push('piatto.3mf non creato: i supporti non entrano tutti nel piatto.');
   if (plate) {
     const parts: ThreeMfPart[] = [];
     let maxX = 0;
@@ -155,7 +177,5 @@ export async function exportSupportZip(supports: NamedSupport[], options: Suppor
     files['piatto.3mf'] = await createZip(buildThreeMfFiles({ name: 'Piatto supporti', width: maxX - minX, height: maxY - minY, parts, date: options.date }));
   }
 
-  files['LEGGIMI.txt'] = readme(supports, dirs, warnings, plate);
-  const zip = await createZip(files);
-  return { zip, files: Object.keys(files), warnings, layout };
+  return { files, dirs, warnings, layout, plate };
 }
