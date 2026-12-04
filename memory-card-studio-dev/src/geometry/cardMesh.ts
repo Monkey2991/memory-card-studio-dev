@@ -1,0 +1,214 @@
+/**
+ * Solido 3D reale della card (Fase 5): dal `CardModel` (buildModel) alle mesh chiuse.
+ *
+ * Struttura, la stessa del 3MF di riferimento: una BASE (da z = 0 a `baseThickness`, con il contorno
+ * reale della forma e degli angoli) più una parte per ogni elemento di `model.parts`.
+ *  - 'rilievo': prismi sopra la base, da z = baseThickness a baseThickness + altezza;
+ *  - 'inciso': tasca nella base profonda `engraveDepth` (la base è una sola shell chiusa con le tasche);
+ *  - 'filo': tasca come sopra, riempita da un intarsio del colore dell'elemento a filo con la faccia
+ *    superiore della base (interpretazione documentata: il formato dell'originale non è nei test d'oro).
+ *
+ * I contorni di ogni elemento passano da `resolveFill`: la regola di riempimento (nonzero / evenodd) e
+ * le sovrapposizioni interne diventano regioni semplici (contorno + fori), triangolabili.
+ *
+ * Nessuna unione booleana 3D: le parti restano shell separate che si toccano su facce piane (come nel
+ * 3MF di riferimento). Le interferenze tra parti (rilievi che si sovrappongono, elementi fuori dal
+ * contorno, rilievi sopra incisioni) sono segnalate come avvisi.
+ */
+import type { Mode } from '../domain/types.ts';
+import { flattenPath, type Polygon } from './flatten.ts';
+import { capAt, wallsOf } from './solids.ts';
+import { extrudeProfile } from './extrude.ts';
+import { IDENTITY_BASIS, type MeshReport, mergeMeshes, transformMesh, validateMesh, weldVertices } from './meshTools.ts';
+import type { Mesh } from './mesh.ts';
+import type { CardModel, ModelPart } from './model.ts';
+import { IDENTITY } from './matrix.ts';
+import { type Region, PolygonOpsError, intersectionArea, regionProfile, regionsArea, resolveFill, resolveRegions } from './polygonOps.ts';
+import { ProfileError } from './triangulate.ts';
+
+export interface CardSolidPart {
+  id: string;
+  name: string;
+  /** "#RRGGBB" dell'elemento (la base usa `baseColor`). */
+  color: string;
+  mode: Mode | 'base';
+  role: 'base' | 'rilievo' | 'intarsio';
+  mesh: Mesh;
+  report: MeshReport;
+}
+
+export interface CardSolid {
+  name: string;
+  width: number;
+  height: number;
+  baseThickness: number;
+  engraveDepth: number;
+  /** Quota massima raggiunta (base + rilievo più alto). */
+  thickness: number;
+  parts: CardSolidPart[];
+  /** Problemi non bloccanti: sovrapposizioni, elementi che sporgono, parti vuote. */
+  warnings: string[];
+}
+
+export type CardSolidOutcome = { ok: true; solid: CardSolid } | { ok: false; errors: string[] };
+
+/** Area minima (mm²) sotto cui una sporgenza o una sovrapposizione è considerata rumore numerico. */
+const AREA_TOLERANCE = 0.01;
+/** Fondo minimo consigliato sotto un'incisione, in mm. */
+const MIN_FLOOR = 0.4;
+
+const isNum = (v: unknown, min = -Infinity): v is number => typeof v === 'number' && Number.isFinite(v) && v > min;
+
+function checkModel(model: CardModel): string[] {
+  const errors: string[] = [];
+  if (!isNum(model.width, 0) || !isNum(model.height, 0)) errors.push('Dimensioni della card non valide: larghezza e altezza devono essere numeri positivi.');
+  if (!isNum(model.baseThickness, 0)) errors.push('Spessore della base non valido: deve essere un numero positivo.');
+  if (!isNum(model.engraveDepth, -1e-12) || model.engraveDepth < 0) errors.push('Profondità delle incisioni non valida: deve essere un numero non negativo.');
+  else if (isNum(model.baseThickness, 0) && model.engraveDepth >= model.baseThickness) {
+    errors.push(`Profondità delle incisioni (${model.engraveDepth} mm) non inferiore allo spessore della base (${model.baseThickness} mm): la base verrebbe bucata.`);
+  }
+  for (const p of model.parts) {
+    if (p.mode === 'rilievo' && !isNum(p.height, 0)) errors.push(`"${p.name}": altezza del rilievo non valida (${String(p.height)} mm), serve un numero positivo.`);
+    if (p.mode !== 'rilievo' && p.mode !== 'inciso' && p.mode !== 'filo') errors.push(`"${p.name}": modalità sconosciuta (${String(p.mode)}).`);
+  }
+  return errors;
+}
+
+const prisms = (regions: Region[], z0: number, height: number): Mesh =>
+  mergeMeshes(regions.map((r) => extrudeProfile(regionProfile(r), height, z0)));
+
+const explain = (what: string, e: unknown): string => {
+  if (e instanceof ProfileError || e instanceof PolygonOpsError) return `${what}: ${e.message}`;
+  return `${what}: errore imprevisto (${e instanceof Error ? e.message : String(e)}).`;
+};
+
+/** Costruisce il solido della card. Non lancia eccezioni: restituisce `ok: false` con errori comprensibili. */
+export function buildCardSolid(model: CardModel): CardSolidOutcome {
+  const errors = checkModel(model);
+  if (errors.length > 0) return { ok: false, errors };
+
+  const warnings: string[] = [...model.warnings];
+  const base = model.baseThickness;
+  const depth = model.engraveDepth;
+
+  // Contorno reale della card.
+  let outline: Region;
+  try {
+    const regions = resolveFill(flattenPath(model.baseOutline, IDENTITY, model.height), 'nonzero');
+    if (regions.length !== 1) throw new PolygonOpsError(`il contorno ha ${regions.length} regioni invece di una`);
+    outline = regions[0]!;
+  } catch (e) {
+    return { ok: false, errors: [explain('Contorno della card non valido', e)] };
+  }
+  const outlineSet = { rings: regionProfile(outline) };
+
+  // Regioni di ogni elemento (regola di riempimento e autointersezioni risolte).
+  const regionsOf = new Map<ModelPart, Region[]>();
+  for (const part of model.parts) {
+    try {
+      const regions = resolveFill(flattenPath(part.d, part.transform, model.height), part.fillRule);
+      if (regions.length === 0) warnings.push(`"${part.name}": nessuna geometria (percorso vuoto o troppo piccolo): ignorato.`);
+      else regionsOf.set(part, regions);
+    } catch (e) {
+      return { ok: false, errors: [explain(`Elemento "${part.name}" non convertibile`, e)] };
+    }
+  }
+  const setOf = (part: ModelPart) => ({ rings: regionsOf.get(part)!.flatMap(regionProfile) });
+  const all = model.parts.filter((p) => regionsOf.has(p));
+  const engraved = all.filter((p) => p.mode === 'inciso' || p.mode === 'filo');
+  const reliefs = all.filter((p) => p.mode === 'rilievo');
+
+  // Sporgenze dal contorno: le tasche devono stare dentro; i rilievi che sporgono sono solo un avviso.
+  for (const p of engraved) {
+    const outside = regionsArea(resolveRegions([outlineSet, setOf(p)], (f) => !f[0]! && f[1]!));
+    if (outside > AREA_TOLERANCE) {
+      errors.push(`"${p.name}" (${p.mode}) esce dal contorno della card di ${outside.toFixed(2)} mm²: spostalo o riducilo, un'incisione non può aprirsi sul bordo.`);
+    }
+  }
+  for (const p of reliefs) {
+    const outside = regionsArea(resolveRegions([outlineSet, setOf(p)], (f) => !f[0]! && f[1]!));
+    if (outside > AREA_TOLERANCE) warnings.push(`"${p.name}" sporge dal contorno della card di ${outside.toFixed(2)} mm²: la parte in sbalzo è sospesa nel vuoto.`);
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  if (engraved.length > 0 && base - depth < MIN_FLOOR) {
+    warnings.push(`Il fondo sotto le incisioni è spesso ${(base - depth).toFixed(2)} mm, meno di ${MIN_FLOOR} mm: la base può risultare fragile.`);
+  }
+
+  const parts: CardSolidPart[] = [];
+  try {
+    // Base: una sola shell chiusa, con le tasche delle incisioni e dei filo.
+    let baseMesh: Mesh;
+    if (engraved.length === 0) {
+      baseMesh = extrudeProfile(regionProfile(outline), base);
+    } else {
+      const sets = [outlineSet, ...engraved.map(setOf)];
+      const pocket = resolveRegions(sets, (f) => f[0]! && f.slice(1).some(Boolean));
+      const top = resolveRegions(sets, (f) => f[0]! && !f.slice(1).some(Boolean));
+      const pieces: Mesh[] = [
+        capAt(regionProfile(outline), 0, 'giu'),
+        wallsOf(regionProfile(outline), 0, base, 'sinistra'),
+        ...top.map((r) => capAt(regionProfile(r), base, 'su')),
+        ...pocket.flatMap((r) => [wallsOf(regionProfile(r), base - depth, base, 'destra'), capAt(regionProfile(r), base - depth, 'su')]),
+      ];
+      baseMesh = weldVertices(mergeMeshes(pieces));
+    }
+    const baseWelded = weldVertices(baseMesh);
+    parts.push({ id: 'base', name: 'Base', color: model.baseColor, mode: 'base', role: 'base', mesh: baseWelded, report: validateMesh(baseWelded) });
+
+    for (const p of all) {
+      const regions = regionsOf.get(p)!;
+      if (p.mode === 'rilievo') {
+        const mesh = weldVertices(prisms(regions, base, p.height));
+        parts.push({ id: p.id, name: p.name, color: p.color, mode: p.mode, role: 'rilievo', mesh, report: validateMesh(mesh) });
+      } else if (p.mode === 'filo') {
+        const mesh = weldVertices(prisms(regions, base - depth, depth > 0 ? depth : base));
+        parts.push({ id: p.id, name: p.name, color: p.color, mode: p.mode, role: 'intarsio', mesh, report: validateMesh(mesh) });
+      }
+    }
+  } catch (e) {
+    return { ok: false, errors: [explain('Costruzione del solido non riuscita', e)] };
+  }
+
+  // Interferenze tra gli elementi (le parti restano shell separate: vanno solo segnalate).
+  const boxes = new Map(all.map((p) => {
+    const pts = regionsOf.get(p)!.flatMap((r) => r.outer);
+    const xs = pts.map((q) => q[0]);
+    const ys = pts.map((q) => q[1]);
+    return [p, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const];
+  }));
+  const overlap = (a: ModelPart, b: ModelPart): boolean => {
+    const x = boxes.get(a)!, y = boxes.get(b)!;
+    return x[0] < y[2] && y[0] < x[2] && x[1] < y[3] && y[1] < x[3];
+  };
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      const a = all[i]!, b = all[j]!;
+      if (!overlap(a, b)) continue;
+      const area = intersectionArea(setOf(a), setOf(b));
+      if (area <= AREA_TOLERANCE) continue;
+      const reliefA = a.mode === 'rilievo', reliefB = b.mode === 'rilievo';
+      if (reliefA && reliefB) warnings.push(`"${a.name}" e "${b.name}" si sovrappongono (${area.toFixed(2)} mm²): sono shell separate che si compenetrano.`);
+      else if (reliefA !== reliefB) warnings.push(`"${reliefA ? a.name : b.name}" (rilievo) copre "${reliefA ? b.name : a.name}" (${(reliefA ? b : a).mode}) per ${area.toFixed(2)} mm²: il rilievo poggia sopra l'incisione.`);
+      else warnings.push(`"${a.name}" e "${b.name}" (incisioni) si sovrappongono per ${area.toFixed(2)} mm².`);
+    }
+  }
+
+  // Controllo finale di ogni shell: se non è valida non si consegna.
+  const bad = parts.filter((p) => !(p.report.finite && p.report.watertight && p.report.nonManifoldEdges === 0 && p.report.degenerate === 0 && p.report.volume > 0));
+  if (bad.length > 0) {
+    return {
+      ok: false,
+      errors: bad.map((p) => `Parte "${p.name}" non valida: ${!p.report.finite ? 'coordinate non finite' : !p.report.watertight ? 'superficie non chiusa' : p.report.nonManifoldEdges !== 0 ? `${p.report.nonManifoldEdges} spigoli non manifold` : p.report.degenerate !== 0 ? 'triangoli degeneri' : 'volume nullo o negativo'}.`),
+    };
+  }
+  const thickness = Math.max(...parts.map((p) => p.report.bounds[5]));
+  return {
+    ok: true,
+    solid: { name: model.name, width: model.width, height: model.height, baseThickness: base, engraveDepth: depth, thickness, parts, warnings },
+  };
+}
+
+/** Sposta tutte le parti del solido (per la disposizione sul piatto). Non modifica l'ingresso. */
+export function translateSolid(solid: CardSolid, dx: number, dy: number, dz = 0): CardSolid {
+  return { ...solid, parts: solid.parts.map((p) => ({ ...p, mesh: transformMesh(p.mesh, IDENTITY_BASIS, [dx, dy, dz]) })) };
+}
