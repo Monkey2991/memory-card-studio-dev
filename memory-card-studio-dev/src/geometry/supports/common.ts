@@ -65,6 +65,12 @@ export interface SupportModel {
   metrics: Record<string, number>;
   /** Presente solo per i supporti appoggiati (tavolo, cavalletto). */
   stability?: StabilityReport;
+  /**
+   * Ingombro della card nella posizione d'uso, come prisma nello stesso piano delle parti del supporto
+   * (spessore effettivo `card.thickness`, centrata nella fessura con il gioco configurato). Serve al
+   * controllo delle interferenze e al montaggio; non è una parte da stampare.
+   */
+  cardEnvelope?: SupportPart;
   warnings: string[];
   /** Ipotesi usate dai calcoli (in italiano): vanno mostrate a chi legge i risultati. */
   assumptions: readonly string[];
@@ -509,4 +515,15 @@ export function bedWarning(name: string, sizeA: number, sizeB: number): string |
 /** Posizione nel mondo di un punto (a, b) del sistema della card inclinata (vista laterale). */
 export function tiltedPoint(a: number, b: number, thetaRad: number, shiftY = 0): [number, number] {
   return [a * Math.cos(thetaRad) - b * Math.sin(thetaRad), a * Math.sin(thetaRad) + b * Math.cos(thetaRad) + shiftY];
+}
+
+/** Prisma dell'ingombro della card: rettangolo (spessore × altezza) nel sistema inclinato, orientato antiorario. */
+export function tiltedCardEnvelope(card: CardDims, origin: [number, number], thetaRad: number, shiftY = 0): SupportPart {
+  const t = card.thickness / 2;
+  const corners: [number, number][] = [[-t, 0], [t, 0], [t, card.height], [-t, card.height]];
+  const profile = corners.map(([a, b]): [number, number] => {
+    const [z, y] = tiltedPoint(a, b, thetaRad, shiftY);
+    return [origin[0] + z, origin[1] + y];
+  });
+  return { id: 'card', name: 'Ingombro della card', plane: 'laterale', origin: -card.width / 2, extrude: card.width, profile: [profile] };
 }

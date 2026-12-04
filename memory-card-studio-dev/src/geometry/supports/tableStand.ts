@@ -38,6 +38,7 @@ import {
   sideMass,
   stabilityOf,
   throwIfIssues,
+  tiltedCardEnvelope,
   toRad,
   validateCardDims,
 } from './common.ts';
@@ -219,6 +220,7 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
   return {
     kind: 'tavolo',
     parts: [part],
+    cardEnvelope: tiltedCardEnvelope(card, slotFloorCenter, theta),
     metrics: {
       slotWidth: slot,
       slotLengthAlongCard: p.gripDepth,

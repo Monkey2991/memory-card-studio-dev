@@ -41,6 +41,7 @@ import {
   sideMass,
   stabilityOf,
   throwIfIssues,
+  tiltedCardEnvelope,
   tiltedPoint,
   toDeg,
   toRad,
@@ -217,6 +218,7 @@ export function buildEasel(card: CardDims, overrides?: Partial<EaselParams>): Su
 
   return {
     kind: 'cavalletto',
+    cardEnvelope: tiltedCardEnvelope(card, [0, 0], theta, shiftY),
     parts,
     metrics: {
       width,

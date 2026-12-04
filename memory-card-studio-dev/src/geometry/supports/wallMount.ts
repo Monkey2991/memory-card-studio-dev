@@ -200,6 +200,14 @@ export function buildWallMount(card: CardDims, overrides?: Partial<WallMountPara
 
   return {
     kind: 'parete',
+    cardEnvelope: {
+      id: 'card',
+      name: 'Ingombro della card',
+      plane: 'frontale',
+      origin: p.rearThickness + g.recessDepth + g.c,
+      extrude: card.thickness,
+      profile: [rectPolygon(-card.width / 2, p.frameWall, card.width, card.height)],
+    },
     parts,
     metrics: {
       plateWidth: g.plateW,
