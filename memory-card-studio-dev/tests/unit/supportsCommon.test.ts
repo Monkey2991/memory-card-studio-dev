@@ -312,7 +312,7 @@ test('arco: avvisi corretti per supporto da tavolo e da parete (e cavalletto) se
   assert.ok(tavolo[0]!.includes('bordo inferiore') && tavolo[0]!.includes('"Arco"'));
   const parete = shapeWarnings(dims(38), 'parete');
   assert.equal(parete.length, 1);
-  assert.ok(parete[0]!.includes('basso'), parete[0]);
+  assert.ok(parete[0]!.includes('basso'), String(parete[0]));
   assert.ok(!parete[0]!.includes('sinistra'), 'i lati verticali restano rettilinei a r=38');
   // il cavalletto guarda la cima (cupola): avvisa sempre, qualunque sia il raggio
   assert.equal(shapeWarnings(dims(6), 'cavalletto').length, 1);
