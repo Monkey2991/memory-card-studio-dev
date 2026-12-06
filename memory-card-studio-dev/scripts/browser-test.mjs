@@ -147,6 +147,23 @@ await t('salva, ricarica la pagina e riapre il progetto dall\'archivio locale', 
   );
 });
 
+await t('dopo il riavvio «Salva» aggiorna il progetto invece di duplicarlo', async (page) => {
+  await page.getByTestId('project-name').fill('Unico');
+  await page.getByTestId('btn-save').click();
+  await page.getByTestId('msg-ok').waitFor();
+  await page.getByTestId('project-name').fill('Unico modificato');
+  await page.waitForTimeout(1800); // bozza automatica
+  await page.reload();
+  await page.getByTestId('draft-banner').waitFor();
+  await page.getByTestId('draft-restore').click();
+  await page.getByTestId('btn-save').click();
+  await page.getByText('salvato nell\'archivio locale').waitFor();
+  await page.getByTestId('btn-projects').click();
+  await page.getByTestId('tab-mine').click();
+  assert.equal(await page.getByTestId('project-open').count(), 1, 'un solo progetto nell\'archivio');
+  await page.getByTestId('my-projects').getByText('Unico modificato').waitFor();
+});
+
 await t('esporta .mcs.json e lo reimporta', async (page) => {
   await page.getByTestId('project-name').fill('Giro completo');
   const f = await download(page, 'btn-export-file');

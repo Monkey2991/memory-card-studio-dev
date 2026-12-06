@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkCardExport } from '../../src/app/modelWorkflow.ts';
 import { ICONS } from '../../src/domain/icons.ts';
 import type { Design } from '../../src/domain/types.ts';
 import { buildCardSolid, translateSolid, type CardSolid } from '../../src/geometry/cardMesh.ts';
@@ -264,7 +265,7 @@ test('avvisi: rilievi sovrapposti, rilievo sopra incisione, rilievo che sporge, 
     { name: 'B', d: 'M20,20 H40 V40 H20 Z' },
     { name: 'C', mode: 'inciso', d: 'M5,40 H25 V55 H5 Z' },
     { name: 'D', d: 'M10,45 H20 V50 H10 Z' },
-    { name: 'E', d: 'M50,50 H70 V70 H50 Z' },
+    { name: 'E', d: 'M58,10 H60.2 V12 H58 Z' },
     { name: 'F', d: '' },
   ]));
   const w = s.warnings.join('\n');
@@ -313,4 +314,11 @@ test('determinismo e traslazione: stessi byte, volumi invariati', () => {
   const moved = translateSolid(a, 10, 20, 0);
   near(validateMesh(moved.parts[0]!.mesh).bounds[0], 10, 1e-6);
   near(validateMesh(moved.parts[0]!.mesh).volume, a.parts[0]!.report.volume, 1e-6);
+});
+
+test('un rilievo che sporge oltre 0,5 mm² non è un avviso ma blocca l\'esportazione (resta visibile)', () => {
+  const s = okSolid(manual([{ name: 'Grande', d: 'M50,50 H70 V70 H50 Z' }]));
+  assert.ok(s.blocking && s.blocking.some((b) => /"Grande" sporge dal contorno/.test(b)));
+  const checks = checkCardExport(s);
+  assert.equal(checks.find((c) => c.id === 'card-bloccanti')?.status, 'errore');
 });

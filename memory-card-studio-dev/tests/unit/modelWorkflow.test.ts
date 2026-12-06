@@ -86,12 +86,13 @@ test('planModel: errori comprensibili e mai eccezioni', () => {
   if (!broken.ok) assert.match(broken.errors[0]!, /Progetto non convertibile/);
 });
 
-test('planModel: elemento che esce dal contorno → avviso non bloccante; card troppo grande per il piatto → verifica fallita', () => {
+test('planModel: elemento che esce dal contorno → esportazione bloccata ma card visibile; card troppo grande per il piatto → verifica fallita', () => {
   const d = clone(file.design);
   d.elements = d.elements.map((e, i) => (i === 0 ? { ...e, x: 80 } : e));
   const r = plan(d, []);
-  assert.ok(r.warnings.some((w) => w.includes('sporge dal contorno')));
-  assert.equal(r.readiness.canExport, true);
+  assert.equal(r.readiness.canExport, false);
+  assert.ok(r.readiness.checks.some((c) => c.id === 'card-bloccanti' && c.status === 'errore' && c.detail.includes('sporge dal contorno')));
+  assert.ok(r.solid.parts.length > 1, 'la card resta costruita e visibile');
   const big = clone(file.design);
   big.card.width = 300;
   const out = planModel({ design: big, name: 'x', textPath });

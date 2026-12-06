@@ -40,7 +40,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [projectId, setProjectId] = useState(() => newProjectId());
   const [saveState, setSaveState] = useState<{ ok: boolean; text: string } | null>(null);
-  const [draft, setDraft] = useState<{ doc: Doc; savedAt: string } | null>(null);
+  const [draft, setDraft] = useState<{ doc: Doc; savedAt: string; projectId: string | null } | null>(null);
   const msgId = useRef(0);
 
   const say = useCallback((kind: Message['kind'], text: string) => {
@@ -56,7 +56,7 @@ export function App() {
       if (f.failed.length > 0) say('error', `Font non caricati: ${f.failed.map((x) => x.id).join(', ')}. I testi che li usano non possono essere costruiti.`);
     });
     const d = loadDraft(kvEnv.kv);
-    if (d && d.ok) setDraft({ doc: d.doc, savedAt: d.savedAt });
+    if (d && d.ok) setDraft({ doc: d.doc, savedAt: d.savedAt, projectId: d.projectId });
     else if (d && !d.ok) say('error', d.error);
     if (!kvEnv.persistent) say('info', 'Il salvataggio locale non è disponibile in questo browser: esporta il progetto in .mcs.json per non perdere le modifiche.');
     return () => {
@@ -85,11 +85,11 @@ export function App() {
   useEffect(() => {
     if (!snap.dirty) return;
     const t = setTimeout(() => {
-      const r = saveDraft(kvEnv.kv, store.snapshot.doc);
+      const r = saveDraft(kvEnv.kv, store.snapshot.doc, projectId);
       setSaveState(r.ok ? { ok: true, text: `Bozza salvata alle ${hhmm(new Date())}` } : { ok: false, text: r.error });
     }, 1200);
     return () => clearTimeout(t);
-  }, [doc, snap.dirty]);
+  }, [doc, snap.dirty, projectId]);
 
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => {
@@ -194,7 +194,7 @@ export function App() {
           <span>È stata trovata una bozza non salvata{draft.savedAt ? ` del ${new Date(draft.savedAt).toLocaleString('it-IT')}` : ''} («{draft.doc.name}»).</span>
           <button type="button" className="btn small" data-testid="draft-restore" onClick={() => {
             const d = draft;
-            replaceDoc(d.doc, newProjectId(), false);
+            replaceDoc(d.doc, d.projectId ?? newProjectId(), false);
             say('ok', 'Bozza ripristinata.');
           }}>Ripristina</button>
           <button type="button" className="btn small" data-testid="draft-discard" onClick={() => {

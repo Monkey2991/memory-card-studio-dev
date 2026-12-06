@@ -17,7 +17,7 @@
  */
 import type { FillRule } from '../domain/types.ts';
 import type { Polygon } from './flatten.ts';
-import { signedArea } from './shapes.ts';
+import { pointInPolygon, signedArea } from './shapes.ts';
 
 export interface RingSet {
   rings: readonly Polygon[];
@@ -41,12 +41,14 @@ export class PolygonOpsError extends Error {
 /**
  * Tolleranze, per livello di precisione. Il livello 0 (1 µm) è quello normale; se la risoluzione dei contorni
  * fallisce (tipico dei contorni dei font, arrotondati e quasi sovrapposti) si riprova con livelli più
- * grossolani: 3 µm e 10 µm, sempre molto sotto la risoluzione di stampa (≈ 100 µm).
+ * grossolani: 3 µm, 10 µm, 33 µm e 100 µm (ultimo tentativo): sempre sotto la risoluzione di stampa (≈ 100–400 µm).
  */
 const LEVELS = [
   { grid: 1e6, collinear: 3e-6, snap: 1e-4 },
   { grid: 3e5, collinear: 1e-5, snap: 3e-4 },
   { grid: 1e5, collinear: 3e-5, snap: 1e-3 },
+  { grid: 3e4, collinear: 1e-4, snap: 3e-3 },
+  { grid: 1e4, collinear: 3e-4, snap: 1e-2 },
 ] as const;
 let GRID: number = LEVELS[0].grid;
 let COLLINEAR_TOL: number = LEVELS[0].collinear;
@@ -124,21 +126,46 @@ function cleanRing(ring: Polygon, canon: (p: Pt) => Pt): Polygon {
  * Calcola le regioni in cui `inside(flags)` è vero, dove `flags[i]` dice se il punto sta dentro
  * l'insieme `sets[i]` (secondo la sua regola di riempimento).
  */
+/**
+ * Spostamenti (mm) provati, nell'ordine, quando nessun livello di tolleranza riesce a chiudere i contorni.
+ * Con i font succede che due contorni quasi sovrapposti cadano male rispetto alla griglia di aggancio: un
+ * piccolo spostamento rigido dell'intero insieme cambia l'aggancio senza cambiare la forma (i risultati
+ * vengono riportati alla posizione originale). L'errore massimo introdotto è sotto 1 µm.
+ */
+const SHIFTS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [0.000_317, 0.000_211],
+  [-0.000_149, 0.000_463],
+  [0.000_523, -0.000_377],
+  [0.001_117, 0.000_731],
+];
+
+const shiftSets = (sets: readonly RingSet[], dx: number, dy: number): RingSet[] =>
+  sets.map((s) => ({ ...s, rings: s.rings.map((r) => r.map(([x, y]): [number, number] => [x + dx, y + dy])) }));
+const shiftBack = (regions: Region[], dx: number, dy: number): Region[] => {
+  const back = (r: Polygon): Polygon => r.map(([x, y]): [number, number] => [x - dx, y - dy]);
+  return regions.map((r) => ({ outer: back(r.outer), holes: r.holes.map(back) }));
+};
+
 export function resolveRegions(sets: readonly RingSet[], inside: (flags: boolean[]) => boolean): Region[] {
   let lastError: unknown;
-  for (const level of LEVELS) {
-    GRID = level.grid;
-    COLLINEAR_TOL = level.collinear;
-    SNAP_TOL = level.snap;
-    try {
-      return resolveRegionsAt(sets, inside);
-    } catch (e) {
-      if (!(e instanceof PolygonOpsError)) throw e;
-      lastError = e;
-    } finally {
-      GRID = LEVELS[0].grid;
-      COLLINEAR_TOL = LEVELS[0].collinear;
-      SNAP_TOL = LEVELS[0].snap;
+  for (const [dx, dy] of SHIFTS) {
+    const input = dx === 0 && dy === 0 ? sets : shiftSets(sets, dx, dy);
+    for (const level of LEVELS) {
+      GRID = level.grid;
+      COLLINEAR_TOL = level.collinear;
+      SNAP_TOL = level.snap;
+      try {
+        const r = resolveRegionsAt(input, inside);
+        return dx === 0 && dy === 0 ? r : shiftBack(r, dx, dy);
+      } catch (e) {
+        if (!(e instanceof PolygonOpsError)) throw e;
+        lastError ??= e;
+      } finally {
+        GRID = LEVELS[0].grid;
+        COLLINEAR_TOL = LEVELS[0].collinear;
+        SNAP_TOL = LEVELS[0].snap;
+      }
     }
   }
   throw lastError;
@@ -455,6 +482,61 @@ export const regionProfile = (r: Region): Polygon[] => [r.outer, ...r.holes];
 /** Risolve la regola di riempimento di un solo insieme di contorni (anche con autointersezioni). */
 export const resolveFill = (rings: readonly Polygon[], rule: FillRule = 'nonzero'): Region[] =>
   resolveRegions([{ rings, rule }], (f) => f[0]!);
+
+/**
+ * Come `resolveFill`, ma se l'insieme intero non si risolve (tipico di testi con lettere che si sfiorano a
+ * pochi micron) lo risolve per "unità" (un contorno con i suoi fori, cioè una lettera o una sua parte) e le
+ * unisce una alla volta. Se due unità non si riescono a unire restano regioni separate che si
+ * sovrappongono di pochissimo: `overlaps` conta questi casi, e chi chiama deve segnalarli.
+ * Vale solo per la regola 'nonzero'; negli altri casi l'errore originale viene rilanciato.
+ */
+export function resolveFillReport(rings: readonly Polygon[], rule: FillRule = 'nonzero'): { regions: Region[]; overlaps: number } {
+  try {
+    return { regions: resolveFill(rings, rule), overlaps: 0 };
+  } catch (e) {
+    if (!(e instanceof PolygonOpsError) || rule !== 'nonzero') throw e;
+    const units = unitsOf(rings);
+    if (units.length < 2) throw e;
+    const resolved: Region[][] = [];
+    for (const u of units) {
+      const r = resolveFill(u, 'nonzero'); // una singola unità deve risolversi: altrimenti l'errore è reale
+      if (r.length > 0) resolved.push(r);
+    }
+    let acc: Region[] = resolved[0] ?? [];
+    let overlaps = 0;
+    for (const next of resolved.slice(1)) {
+      try {
+        acc = resolveRegions([{ rings: acc.flatMap(regionProfile) }, { rings: next.flatMap(regionProfile) }], (f) => f[0]! || f[1]!);
+      } catch (e2) {
+        if (!(e2 instanceof PolygonOpsError)) throw e2;
+        acc = [...acc, ...next];
+        overlaps++;
+      }
+    }
+    return { regions: acc, overlaps };
+  }
+}
+
+/** Raggruppa i contorni in unità: ogni contorno "pieno" con i fori che contiene (orientamento opposto). */
+function unitsOf(rings: readonly Polygon[]): Polygon[][] {
+  const sign = (r: Polygon) => Math.sign(signedArea(r));
+  const nonEmpty = rings.filter((r) => r.length >= 3 && sign(r) !== 0);
+  if (nonEmpty.length === 0) return [];
+  const total = nonEmpty.reduce((t, r) => t + signedArea(r), 0);
+  const outerSign = Math.sign(total) || 1;
+  const outers = nonEmpty.filter((r) => sign(r) === outerSign);
+  const units = outers.map((o) => [o]);
+  const areaOf = (r: Polygon) => Math.abs(signedArea(r));
+  for (const h of nonEmpty.filter((r) => sign(r) !== outerSign)) {
+    let best = -1;
+    outers.forEach((o, i) => {
+      if (pointInPolygon(h[0]!, o) && (best < 0 || areaOf(o) < areaOf(outers[best]!))) best = i;
+    });
+    if (best >= 0) units[best]!.push(h);
+    else units.push([h]);
+  }
+  return units;
+}
 
 /** Area dell'intersezione di due insiemi di contorni. */
 export const intersectionArea = (a: RingSet, b: RingSet): number =>

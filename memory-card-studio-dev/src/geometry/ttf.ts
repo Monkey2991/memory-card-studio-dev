@@ -25,6 +25,7 @@ export interface TtfFont extends FontLike {
   numGlyphs: number;
   /** Indice del glifo per un punto di codice; 0 (.notdef) se assente. */
   glyphIndex(codePoint: number): number;
+  hasGlyph(codePoint: number): boolean;
 }
 
 export function parseTtf(buffer: ArrayBuffer): TtfFont {
@@ -257,7 +258,8 @@ export function parseTtf(buffer: ArrayBuffer): TtfFont {
     return { commands };
   };
 
-  return { unitsPerEm, ascender, descender, numGlyphs, glyphIndex, getAdvanceWidth, getPath };
+  const hasGlyph = (cp: number): boolean => glyphIndex(cp) > 0;
+  return { unitsPerEm, ascender, descender, numGlyphs, glyphIndex, hasGlyph, getAdvanceWidth, getPath };
 }
 
 /** Converte un contorno TrueType (punti on/off-curve quadratici) in comandi M/L/Q/Z. */

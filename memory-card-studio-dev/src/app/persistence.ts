@@ -41,10 +41,11 @@ function writeVerified(kv: KeyValueStore, key: string, value: string): Result {
 
 // Bozza automatica -----------------------------------------------------------------------------
 
-export const saveDraft = (kv: KeyValueStore, doc: Doc, now = new Date()): Result =>
-  writeVerified(kv, DRAFT_KEY, JSON.stringify({ savedAt: now.toISOString(), file: docToFileText(doc) }));
+/** `projectId`: il progetto dell'archivio a cui la bozza appartiene, così dopo un riavvio «Salva» lo aggiorna invece di duplicarlo. */
+export const saveDraft = (kv: KeyValueStore, doc: Doc, projectId: string | null = null, now = new Date()): Result =>
+  writeVerified(kv, DRAFT_KEY, JSON.stringify({ savedAt: now.toISOString(), projectId, file: docToFileText(doc) }));
 
-export function loadDraft(kv: KeyValueStore): Result<{ doc: Doc; savedAt: string; warnings: string[] }> | null {
+export function loadDraft(kv: KeyValueStore): Result<{ doc: Doc; savedAt: string; projectId: string | null; warnings: string[] }> | null {
   let raw: string | null;
   try {
     raw = kv.getItem(DRAFT_KEY);
@@ -53,10 +54,10 @@ export function loadDraft(kv: KeyValueStore): Result<{ doc: Doc; savedAt: string
   }
   if (raw === null) return null;
   try {
-    const d = JSON.parse(raw) as { savedAt?: unknown; file?: unknown };
+    const d = JSON.parse(raw) as { savedAt?: unknown; file?: unknown; projectId?: unknown };
     if (typeof d.file !== 'string') throw new Error('formato');
     const { doc, warnings } = docFromFileText(d.file);
-    return { ok: true, doc, savedAt: typeof d.savedAt === 'string' ? d.savedAt : '', warnings };
+    return { ok: true, doc, savedAt: typeof d.savedAt === 'string' ? d.savedAt : '', projectId: typeof d.projectId === 'string' ? d.projectId : null, warnings };
   } catch {
     return { ok: false, error: 'La bozza salvata è danneggiata e non può essere ripristinata.' };
   }

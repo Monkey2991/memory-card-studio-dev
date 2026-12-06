@@ -61,6 +61,7 @@ export function checkCardExport(solid: CardSolid): ExportCheck[] {
   add('orientamento', 'orientamento delle facce', inverted.length === 0, inverted.length === 0 ? 'Volume positivo: facce verso l\'esterno.' : `Volume nullo o negativo in: ${names((p) => !(p.report.volume > 0))}.`);
   const fits = solid.width <= BED_SIZE && solid.height <= BED_SIZE && solid.thickness <= BED_SIZE;
   add('piatto', 'ingombro sul piatto', fits, `${solid.width.toFixed(1)} × ${solid.height.toFixed(1)} × ${solid.thickness.toFixed(2)} mm (piatto ${BED_SIZE} mm).`);
+  if (solid.blocking && solid.blocking.length > 0) add('bloccanti', 'elementi non stampabili', false, solid.blocking.join(' '));
   if (solid.warnings.length > 0) add('avvisi', 'avvisi', false, solid.warnings.join(' '), 'avviso');
   return checks;
 }

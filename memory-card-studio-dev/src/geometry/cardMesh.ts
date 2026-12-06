@@ -23,7 +23,7 @@ import { IDENTITY_BASIS, type MeshReport, mergeMeshes, transformMesh, validateMe
 import type { Mesh } from './mesh.ts';
 import type { CardModel, ModelPart } from './model.ts';
 import { IDENTITY } from './matrix.ts';
-import { type Region, PolygonOpsError, intersectionArea, regionProfile, regionsArea, resolveFill, resolveRegions } from './polygonOps.ts';
+import { type Region, PolygonOpsError, intersectionArea, regionProfile, regionsArea, resolveFill, resolveFillReport, resolveRegions } from './polygonOps.ts';
 import { ProfileError } from './triangulate.ts';
 
 export interface CardSolidPart {
@@ -48,6 +48,8 @@ export interface CardSolid {
   parts: CardSolidPart[];
   /** Problemi non bloccanti: sovrapposizioni, elementi che sporgono, parti vuote. */
   warnings: string[];
+  /** Problemi che vietano l'esportazione pur lasciando vedere la card (sbalzi nel vuoto, testi non costruibili). */
+  blocking?: string[];
 }
 
 export type CardSolidOutcome = { ok: true; solid: CardSolid } | { ok: false; errors: string[] };
@@ -56,6 +58,8 @@ export type CardSolidOutcome = { ok: true; solid: CardSolid } | { ok: false; err
 const AREA_TOLERANCE = 0.01;
 /** Fondo minimo consigliato sotto un'incisione, in mm. */
 const MIN_FLOOR = 0.4;
+/** Oltre questa area (mm²) un rilievo che sporge dalla card non è più un dettaglio ma un errore. */
+const MAX_OVERHANG = 0.5;
 
 const isNum = (v: unknown, min = -Infinity): v is number => typeof v === 'number' && Number.isFinite(v) && v > min;
 
@@ -88,6 +92,8 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
   if (errors.length > 0) return { ok: false, errors };
 
   const warnings: string[] = [...model.warnings];
+  // Problemi che non impediscono di mostrare la card ma ne vietano l'esportazione (vedi `checkCardExport`).
+  const blocking: string[] = [...(model.problems ?? [])];
   const base = model.baseThickness;
   const depth = model.engraveDepth;
 
@@ -106,7 +112,8 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
   const regionsOf = new Map<ModelPart, Region[]>();
   for (const part of model.parts) {
     try {
-      const regions = resolveFill(flattenPath(part.d, part.transform, model.height), part.fillRule);
+      const { regions, overlaps } = resolveFillReport(flattenPath(part.d, part.transform, model.height), part.fillRule);
+      if (overlaps > 0) warnings.push(`"${part.name}": ${overlaps} coppie di lettere o forme si sfiorano a pochi micron e non si sono potute unire: restano shell separate leggermente sovrapposte (controlla nello slicer).`);
       if (regions.length === 0) warnings.push(`"${part.name}": nessuna geometria (percorso vuoto o troppo piccolo): ignorato.`);
       else regionsOf.set(part, regions);
     } catch (e) {
@@ -127,7 +134,11 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
   }
   for (const p of reliefs) {
     const outside = regionsArea(resolveRegions([outlineSet, setOf(p)], (f) => !f[0]! && f[1]!));
-    if (outside > AREA_TOLERANCE) warnings.push(`"${p.name}" sporge dal contorno della card di ${outside.toFixed(2)} mm²: la parte in sbalzo è sospesa nel vuoto.`);
+    if (outside > MAX_OVERHANG) {
+      blocking.push(`"${p.name}" sporge dal contorno della card di ${outside.toFixed(2)} mm²: la parte in sbalzo si stamperebbe nel vuoto. Spostalo o riducilo dentro la card.`);
+    } else if (outside > AREA_TOLERANCE) {
+      warnings.push(`"${p.name}" sporge dal contorno della card di ${outside.toFixed(2)} mm²: la parte in sbalzo è sospesa nel vuoto.`);
+    }
   }
   if (errors.length > 0) return { ok: false, errors };
   if (engraved.length > 0 && base - depth < MIN_FLOOR) {
@@ -204,7 +215,7 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
   const thickness = Math.max(...parts.map((p) => p.report.bounds[5]));
   return {
     ok: true,
-    solid: { name: model.name, width: model.width, height: model.height, baseThickness: base, engraveDepth: depth, thickness, parts, warnings },
+    solid: { name: model.name, width: model.width, height: model.height, baseThickness: base, engraveDepth: depth, thickness, parts, warnings, ...(blocking.length > 0 ? { blocking } : {}) },
   };
 }
 

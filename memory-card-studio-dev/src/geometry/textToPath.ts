@@ -18,6 +18,8 @@ export interface FontLike {
   unitsPerEm: number;
   ascender: number;
   descender: number;
+  /** Vero se il font ha un glifo per il punto di codice. Se manca, i caratteri non si possono verificare. */
+  hasGlyph?(codePoint: number): boolean;
   getAdvanceWidth(text: string, fontSize: number, options: RenderOptions): number;
   getPath(
     text: string,
@@ -34,6 +36,8 @@ export interface TextPath {
   /** Larghezza e altezza del blocco di testo in mm. */
   w: number;
   h: number;
+  /** Caratteri del testo che il font non ha (non vengono disegnati correttamente). Vuoto o assente se tutto ok. */
+  missing?: string[];
 }
 
 /** Restituisce il tracciato del testo, o `null` se il font non è ancora caricato. */
@@ -117,7 +121,15 @@ export function makeTextToPath(
       }
     });
 
-    const result: TextPath = { d: parts.join(' '), w: maxWidth, h: height };
+    const missing: string[] = [];
+    if (font.hasGlyph) {
+      for (const ch of text) {
+        const cp = ch.codePointAt(0)!;
+        if (cp <= 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp === 0xa0 || cp === 0x200b) continue; // spazi e controlli
+        if (!font.hasGlyph(cp) && !missing.includes(ch)) missing.push(ch);
+      }
+    }
+    const result: TextPath = { d: parts.join(' '), w: maxWidth, h: height, ...(missing.length > 0 ? { missing } : {}) };
     if (cache.size > cacheLimit) cache.clear();
     cache.set(key, result);
     return result;

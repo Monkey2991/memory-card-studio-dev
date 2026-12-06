@@ -36,6 +36,11 @@ export interface CardModel {
   parts: ModelPart[];
   /** Avvisi sul progetto (non sulla geometria): vengono mostrati con quelli del generatore. */
   warnings: string[];
+  /**
+   * Problemi che impediscono di costruire un solido fedele al progetto (testo con caratteri che il font non ha,
+   * font non caricato): chi costruisce il solido deve rifiutarlo, non produrre una card diversa da quella scritta.
+   */
+  problems?: string[];
 }
 
 /** Matrice che porta l'origine locale dell'elemento al suo centro, con rotazione. */
@@ -82,6 +87,7 @@ export function elementOutline(
 export function buildModel(design: Design, name: string, textPath: TextPathProvider): CardModel {
   const { card } = design;
   const warnings: string[] = [];
+  const problems: string[] = [];
 
   const parts: ModelPart[] = edgeParts(design).map((e) => ({
     id: e.id,
@@ -102,6 +108,25 @@ export function buildModel(design: Design, name: string, textPath: TextPathProvi
           `La foto "${el.name}" non è inclusa nel 3D: usa "Vettorizza per il 3D" per stamparla in rilievo.`,
         );
       }
+      return;
+    }
+    if (el.type === 'text') {
+      const tp = textPath(el);
+      if (el.text.trim() === '') {
+        warnings.push(`Il testo "${el.name}" è vuoto: non verrà stampato.`);
+        return;
+      }
+      if (!tp) {
+        problems.push(`Il carattere "${el.font}" del testo "${el.name}" non è disponibile: il testo non può essere costruito.`);
+        return;
+      }
+      if (tp.missing && tp.missing.length > 0) {
+        problems.push(`Il testo "${el.name}" contiene caratteri che il carattere "${el.font}" non ha (${tp.missing.join(' ')}): verrebbero stampati sbagliati o mancherebbero. Toglili o scegli un altro carattere.`);
+        return;
+      }
+    }
+    if (el.type === 'icon' && !el.d) {
+      warnings.push(`L'icona "${el.name}" non ha un disegno: non verrà stampata.`);
       return;
     }
     const outline = elementOutline(el, textPath);
@@ -128,5 +153,6 @@ export function buildModel(design: Design, name: string, textPath: TextPathProvi
     baseOutline: cardOutlinePath(design),
     parts,
     warnings,
+    ...(problems.length > 0 ? { problems } : {}),
   };
 }

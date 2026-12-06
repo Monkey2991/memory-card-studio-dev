@@ -46,7 +46,7 @@ test('bozza: salva, rilegge e cancella', () => {
   const kv = new MemoryKv();
   assert.equal(loadDraft(kv), null);
   const doc = docFromTemplate('eventi-laurea')!;
-  assert.deepEqual(saveDraft(kv, doc, new Date('2026-12-05T10:00:00Z')), { ok: true });
+  assert.deepEqual(saveDraft(kv, doc, null, new Date('2026-12-05T10:00:00Z')), { ok: true });
   const d = loadDraft(kv);
   assert.ok(d && d.ok);
   if (d && d.ok) {
@@ -101,4 +101,23 @@ test('archivio locale: un archivio rovinato non viene sovrascritto', () => {
   assert.equal(r.ok, false);
   assert.equal(kv.data.get(LIBRARY_KEY), '{non valido', 'i dati originali restano com\'erano');
   assert.equal(listProjects(kv).ok, false);
+});
+
+test('la bozza ricorda il progetto a cui appartiene: dopo il riavvio «Salva» aggiorna invece di duplicare', () => {
+  const kv = new MemoryKv();
+  const doc = newDoc();
+  assert.deepEqual(saveProject(kv, 'p1', doc), { ok: true });
+  assert.deepEqual(saveDraft(kv, { ...doc, name: 'Modificato' }, 'p1'), { ok: true });
+  const d = loadDraft(kv);
+  assert.ok(d && d.ok);
+  assert.equal(d.projectId, 'p1');
+  assert.deepEqual(saveProject(kv, d.projectId!, d.doc), { ok: true });
+  const list = listProjects(kv);
+  assert.ok(list.ok);
+  assert.equal(list.entries.length, 1);
+  assert.equal(list.entries[0]!.name, 'Modificato');
+  // una bozza vecchia, senza progetto, resta leggibile
+  kv.setItem('mcs:draft', JSON.stringify({ savedAt: 'x', file: docToFileText(doc) }));
+  const old = loadDraft(kv);
+  assert.ok(old && old.ok && old.projectId === null);
 });
