@@ -130,10 +130,21 @@ await t('salva, ricarica la pagina e riapre il progetto dall\'archivio locale', 
   await page.reload();
   await page.getByTestId('statusbar').waitFor();
   await page.getByTestId('btn-projects').click();
-  await page.getByTestId('tab-mine').click();
-  await page.getByTestId('my-projects').getByText('Prova salvataggio').waitFor();
-  await page.getByTestId('project-open').first().click();
-  await page.waitForFunction(() => document.querySelector('[data-testid=project-name]')?.value === 'Prova salvataggio');
+  const dialog = page.getByTestId('dialog-projects');
+  await dialog.waitFor();
+  // I progetti salvati sono nella scheda «I miei progetti», non in «Modelli».
+  const mineTab = dialog.getByTestId('tab-mine');
+  await mineTab.click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="tab-mine"]')?.getAttribute('aria-selected') === 'true'
+  );
+  const projects = dialog.getByTestId('my-projects');
+  const savedProject = projects.locator('li').filter({ hasText: 'Prova salvataggio' });
+  await savedProject.waitFor();
+  await savedProject.getByRole('button', { name: 'Apri' }).click();
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid=project-name]')?.value === 'Prova salvataggio'
+  );
 });
 
 await t('esporta .mcs.json e lo reimporta', async (page) => {
