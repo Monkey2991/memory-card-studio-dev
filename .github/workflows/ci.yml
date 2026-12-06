@@ -36,3 +36,6 @@ jobs:
 
       - name: Test (unitari e confronti con tests/golden)
         run: npm test
+
+      - name: Build di produzione
+        run: npm run build

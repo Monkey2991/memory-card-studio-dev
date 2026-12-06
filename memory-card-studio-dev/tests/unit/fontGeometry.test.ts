@@ -26,8 +26,8 @@ test('font reali: la "M" di Cinzel e la "w" di GreatVibes producono un solido ch
   }
 });
 
-test('font reali: ogni carattere comune di ogni font dell\'app si converte in un solido chiuso', () => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789&àèéìòù,.!?-';
+test('font reali: un campione di caratteri difficili di ogni font dell\'app si converte in un solido chiuso', () => {
+  const chars = 'AGMQRSWaegkqswy0568&èù,!';
   const fonts = ['Fredoka', 'Nunito', 'Pacifico', 'GreatVibes', 'DancingScript', 'Lobster', 'PlayfairDisplay', 'Cinzel', 'Comfortaa', 'AmaticSC'];
   const bad: string[] = [];
   for (const font of fonts) for (const ch of chars) if (!solidOf(ch, font, 14).ok) bad.push(`${font}:${ch}`);

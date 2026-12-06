@@ -1,9 +1,61 @@
 > **Copia di lavoro (`memory-card-studio-dev`).** Derivata da `memory-card-studio-src` (commit `a6336a5`).
 > I repository `Memory-Card-Studio` e `memory-card-studio-src`, il sito originale e il backup non vengono modificati da qui.
 > CI: `.github/workflows/ci.yml` installa le dipendenze, verifica i checksum dei golden binari (`tests/golden/export/SHA256SUMS`),
-> esegue il controllo dei tipi e i test (79 unitari + confronti con `tests/golden/`).
+> esegue controllo dei tipi, test e build di produzione.
 
-# memory-card-studio-src
+# Memory Card Studio – ricostruzione con interfaccia (Fase 6)
+
+Ricostruzione dei sorgenti di **Memory Card Studio** a partire dal build compilato
+(`Monkey2991/Memory-Card-Studio`, rimasto intatto), ora con un'interfaccia React/TypeScript collegata ai moduli geometrici delle Fasi 1–5.
+
+## Installazione, avvio, build
+
+```
+npm install
+npm run build          # esbuild → dist/ (index.html, assets/app.js, font)
+npx serve dist         # oppure qualunque server statico: l'app è una pagina statica
+npm run typecheck      # tsc -p .
+npm test               # test unitari, di integrazione e golden (node --test)
+npm run test:browser   # test del front-end in Chromium (Playwright); richiede prima `npm run build`
+```
+
+Serve Node ≥ 22.6. `npm run test:browser` richiede Playwright con Chromium e non fa parte della CI.
+
+## Struttura
+
+- `src/domain`, `src/geometry`, `src/export`, `src/render/cardSvg.ts`: moduli delle Fasi 1–5 (invariati nel comportamento).
+- `src/geometry/ttf.ts`: lettore TrueType (glifi semplici e compositi) al posto di opentype.js; usa i `.ttf` di `public/fonts`.
+- `src/app`: stato (`appState`), storico annulla/ripeti (`store`), persistenza locale (`persistence`), valutazione unica del modello (`pipeline`), esportazione (`exporting`).
+- `src/render/viewer.ts`, `viewMath.ts`: visualizzatore WebGL proprio (camera orbitale, ombreggiatura, parti per colore).
+- `src/ui`: componenti React (`App`, pannelli, finestre, `ViewerPane`) e `styles.css`.
+- `scripts/build.mjs`, `scripts/browser-test.mjs`.
+
+## Come si usa
+
+- **Editor**: elenco elementi a sinistra (aggiungi testo o icona/SVG, duplica, riordina, nascondi, elimina), pannelli Card / Elemento / Supporti / Verifiche / Esporta a destra. Annulla/Ripeti con i pulsanti o Ctrl+Z.
+- **Anteprima 3D**: costruita dalle stesse mesh che vengono esportate (una sola valutazione `planModel` alimenta anteprima, verifiche ed esportazione). Viste: *Card*, *In uso* (card montata nel supporto scelto), *Piatto* (disposizione sul piatto 256 × 256 mm). Si può ruotare, zoomare, cambiare vista e nascondere gruppi di parti.
+- **Supporti**: da tavolo, a parete, cavalletto rimovibile; ciascuno abilitabile, con colore, orientamento e parametri, e verificato sulla misura della card.
+- **Salvataggio**: «Salva» scrive nell'archivio locale (localStorage) con rilettura di controllo; una bozza automatica viene proposta al riavvio; «Esporta .mcs.json» e l'importazione dalla finestra Progetti permettono di spostare i progetti. Se il browser non permette di scrivere, l'interfaccia lo dice. Il file `.mcs.json` porta anche le impostazioni dei supporti (campo opzionale `supports`; i file senza il campo restano identici a prima).
+- **Esportazione**: STL (tutte le parti come shell separate, senza unione booleana), 3MF della card, 3MF del piatto, ZIP completo. Ogni esportazione è rifiutata se le verifiche geometriche non sono superate.
+
+## Verifiche e limiti dichiarati
+
+- Un modello che supera le verifiche **non è dichiarato «pronto per la stampa»**: le verifiche sono geometriche (contorni chiusi, mesh coerenti, misure dei supporti) e il risultato va controllato nello slicer.
+- **Manifold WASM non è integrato**: `manifold-3d` non era installabile nell'ambiente di sviluppo. Non vengono eseguite operazioni booleane tra solidi: le parti restano shell separate.
+- **three e vite non usati**: non installabili nell'ambiente; l'anteprima usa un visualizzatore WebGL scritto per il progetto e la build usa esbuild.
+- Il controllo dei tipi dell'interfaccia in sviluppo è stato fatto con un file di tipi locale per React (`shims/react.d.ts`, `tsconfig.local.json`); la verifica ufficiale è `npm run typecheck` con `@types/react` reali (CI).
+- Font: niente kerning, legature, CFF né font variabili. Elementi immagine/foto non supportati dal solido della card.
+- Il calcolo del modello avviene nel thread principale (card grandi con molto testo possono rallentare l'interfaccia).
+- Test del browser eseguiti in Chromium con WebGL software; non provati su altri browser.
+
+## Differenze rispetto all'app originale
+
+L'originale usa Three.js, Manifold, opentype.js, Tailwind, router, PNG/PDF e PWA. Qui: visualizzatore WebGL proprio, nessuna booleana, lettore TTF proprio, stili CSS semplici, nessun PNG/PDF/PWA/vettorizzazione da foto nell'interfaccia.
+
+---
+
+# Moduli delle Fasi 1–5 (storico)
+
 
 Ricostruzione dei sorgenti di **Memory Card Studio** a partire dal build compilato
 (`Monkey2991/Memory-Card-Studio`, rimasto intatto).

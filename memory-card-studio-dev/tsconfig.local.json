@@ -1,0 +1,5 @@
+{
+  "//": "Solo per sessioni senza @types/react: aggiunge shims/react.d.ts. La verifica ufficiale è tsconfig.json (npm run typecheck).",
+  "extends": "./tsconfig.json",
+  "include": ["src", "tests", "scripts/**/*.ts", "shims"]
+}
