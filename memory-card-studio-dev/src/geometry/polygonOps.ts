@@ -38,13 +38,25 @@ export class PolygonOpsError extends Error {
   }
 }
 
-const GRID = 1e6;
+/**
+ * Tolleranze, per livello di precisione. Il livello 0 (1 µm) è quello normale; se la risoluzione dei contorni
+ * fallisce (tipico dei contorni dei font, arrotondati e quasi sovrapposti) si riprova con livelli più
+ * grossolani: 3 µm e 10 µm, sempre molto sotto la risoluzione di stampa (≈ 100 µm).
+ */
+const LEVELS = [
+  { grid: 1e6, collinear: 3e-6, snap: 1e-4 },
+  { grid: 3e5, collinear: 1e-5, snap: 3e-4 },
+  { grid: 1e5, collinear: 3e-5, snap: 1e-3 },
+] as const;
+let GRID: number = LEVELS[0].grid;
+let COLLINEAR_TOL: number = LEVELS[0].collinear;
+let SNAP_TOL: number = LEVELS[0].snap;
 const snap = (v: number): number => Math.round(v * GRID) / GRID;
 /** Distanza dello scostamento usato per capire da che lato sta l'interno (mm). */
 const PROBE = 1e-4;
 const EPS = 1e-12;
 /** Distanza (mm) entro cui due lati si considerano sulla stessa retta: poco più dell'errore dell'aggancio alla griglia. */
-const COLLINEAR_TOL = 3e-6;
+
 
 type Pt = [number, number];
 const key = (p: Pt): string => `${p[0]},${p[1]}`;
@@ -113,6 +125,26 @@ function cleanRing(ring: Polygon, canon: (p: Pt) => Pt): Polygon {
  * l'insieme `sets[i]` (secondo la sua regola di riempimento).
  */
 export function resolveRegions(sets: readonly RingSet[], inside: (flags: boolean[]) => boolean): Region[] {
+  let lastError: unknown;
+  for (const level of LEVELS) {
+    GRID = level.grid;
+    COLLINEAR_TOL = level.collinear;
+    SNAP_TOL = level.snap;
+    try {
+      return resolveRegionsAt(sets, inside);
+    } catch (e) {
+      if (!(e instanceof PolygonOpsError)) throw e;
+      lastError = e;
+    } finally {
+      GRID = LEVELS[0].grid;
+      COLLINEAR_TOL = LEVELS[0].collinear;
+      SNAP_TOL = LEVELS[0].snap;
+    }
+  }
+  throw lastError;
+}
+
+function resolveRegionsAt(sets: readonly RingSet[], inside: (flags: boolean[]) => boolean): Region[] {
   const canon = makeVertexIndex();
   const cleaned = sets.map((s) => s.rings.map((r) => cleanRing(r, canon)).filter((r) => r.length >= 3));
   const rules = sets.map((s) => s.rule ?? 'nonzero');
@@ -166,6 +198,40 @@ export function resolveRegions(sets: readonly RingSet[], inside: (flags: boolean
     }
   }
 
+  // 2b. Vertici quasi sopra un lato: un vertice a meno di SNAP_TOL da un lato (senza esserne un estremo) divide
+  // quel lato. Senza questo passaggio i contorni dei font, arrotondati al micron, lasciano strisce
+  // spesse pochi nanometri tra un lato e un vertice vicino e la classificazione interno/esterno si contraddice.
+  {
+    const verts = new Map<string, Pt>();
+    for (const s of segs) {
+      verts.set(key(s.a), s.a);
+      for (const c of s.cuts) verts.set(key(c.p), c.p);
+    }
+    const sorted = [...verts.values()].sort((p, q) => p[0] - q[0]);
+    for (const s of segs) {
+      const rx = s.b[0] - s.a[0], ry = s.b[1] - s.a[1];
+      const len2 = rx * rx + ry * ry;
+      if (len2 === 0) continue;
+      const lo = Math.min(s.a[0], s.b[0]) - SNAP_TOL, hi = Math.max(s.a[0], s.b[0]) + SNAP_TOL;
+      const yLo = Math.min(s.a[1], s.b[1]) - SNAP_TOL, yHi = Math.max(s.a[1], s.b[1]) + SNAP_TOL;
+      let a = 0, b = sorted.length;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (sorted[m]![0] < lo) a = m + 1;
+        else b = m;
+      }
+      for (let i = a; i < sorted.length && sorted[i]![0] <= hi; i++) {
+        const p = sorted[i]!;
+        if (p[1] < yLo || p[1] > yHi) continue;
+        if (key(p) === key(s.a) || key(p) === key(s.b)) continue;
+        const t = ((p[0] - s.a[0]) * rx + (p[1] - s.a[1]) * ry) / len2;
+        if (t <= 0 || t >= 1) continue;
+        const dist = Math.abs((p[0] - s.a[0]) * ry - (p[1] - s.a[1]) * rx) / Math.sqrt(len2);
+        if (dist <= SNAP_TOL && !s.cuts.some((c) => key(c.p) === key(p))) s.cuts.push({ t, p });
+      }
+    }
+  }
+
   // 3. spigoli noded, unici
   const edges = new Map<string, [Pt, Pt]>();
   for (const s of segs) {
@@ -178,6 +244,37 @@ export function resolveRegions(sets: readonly RingSet[], inside: (flags: boolean
     }
   }
 
+  // 3b. Lati più corti della tolleranza: i loro estremi diventano un solo vertice. Un lato così corto non si
+  // può classificare (interno/esterno) in modo affidabile e lascerebbe un anello aperto; accade quando due contorni
+  // di un font si sfiorano (es. "au" in Nunito).
+  {
+    const rep = new Map<string, Pt>();
+    const find = (p: Pt): Pt => {
+      let cur = p;
+      for (let r = rep.get(key(cur)); r; r = rep.get(key(cur))) cur = r;
+      return cur;
+    };
+    let merged = false;
+    for (const [a, b] of edges.values()) {
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= SNAP_TOL * 1.5) continue;
+      const ra = find(a), rb = find(b);
+      if (key(ra) !== key(rb)) {
+        rep.set(key(rb), ra);
+        merged = true;
+      }
+    }
+    if (merged) {
+      const old = [...edges.values()];
+      edges.clear();
+      for (const [a0, b0] of old) {
+        const a = find(a0), b = find(b0);
+        if (key(a) === key(b)) continue;
+        const k = key(a) < key(b) ? `${key(a)}|${key(b)}` : `${key(b)}|${key(a)}`;
+        if (!edges.has(k)) edges.set(k, [a, b]);
+      }
+    }
+  }
+
   // 4. classificazione
   const flagsAt = (p: Pt): boolean[] => cleaned.map((rings, i) => insideRule(winding(p, rings), rules[i]!));
   const kept: [Pt, Pt][] = [];
@@ -185,7 +282,9 @@ export function resolveRegions(sets: readonly RingSet[], inside: (flags: boolean
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const len = Math.hypot(dx, dy);
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-    const d = Math.min(PROBE, len / 2);
+    // Per i lati molto corti lo scostamento si riduce in proporzione: oltre la loro lunghezza la prova
+    // potrebbe superare un lato vicino e classificare male il lato (scoperto con i contorni dei font).
+    const d = Math.min(PROBE, len / 8);
     const nx = -dy / len, ny = dx / len;
     const left = inside(flagsAt([mx + nx * d, my + ny * d]));
     const right = inside(flagsAt([mx - nx * d, my - ny * d]));

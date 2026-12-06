@@ -49,6 +49,13 @@ export interface Triangulation {
 
 /** Tolleranza (mm) per punti coincidenti e per aree nulle. */
 const EPS = 1e-9;
+/**
+ * Prodotto vettoriale minimo (mm²) perché un'orecchia sia accettata nel passaggio normale. Sotto questa
+ * soglia il triangolo è quasi allineato: nelle mesh a 32 bit (coordinate arrotondate a ~1e-5 mm a 100 mm)
+ * diventerebbe a area nulla e verrebbe rifiutato come degenere. Le orecchie più sottili restano
+ * possibili solo come ultima risorsa (`relaxed`). Scoperto con i contorni reali dei font.
+ */
+const MIN_EAR_CROSS = 1e-5;
 const MIN_AREA = 1e-9;
 
 type Pt = readonly [number, number];
@@ -233,7 +240,7 @@ function earClip(points: readonly Pt[], poly: readonly number[]): number[] {
     const a = prev[b]!;
     const c = next[b]!;
     const cr = cross(P(a), P(b), P(c));
-    if (relaxed ? cr < -EPS : cr <= EPS) return false;
+    if (relaxed ? cr < -EPS : cr <= MIN_EAR_CROSS) return false;
     for (let j = next[c]!; j !== a; j = next[j]!) {
       const p = P(j);
       if (same(p, P(a)) || same(p, P(b)) || same(p, P(c))) continue;

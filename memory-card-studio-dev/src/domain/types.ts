@@ -144,6 +144,11 @@ export interface ProjectFile {
   category: string;
   template_id: string | null;
   design: Design;
+  /**
+   * Facoltativo (aggiunto in Fase 6): scelta e parametri dei supporti. Le versioni precedenti non
+   * lo scrivono e lo ignorano; i file senza questo campo restano validi.
+   */
+  supports?: unknown;
 }
 
 export interface CategoryInfo {

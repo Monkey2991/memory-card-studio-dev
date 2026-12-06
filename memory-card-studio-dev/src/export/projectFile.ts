@@ -3,7 +3,10 @@ import type { Design, Project, ProjectFile } from '../domain/types.ts';
 export const INVALID_FILE_MESSAGE =
   'File non valido: usa un file .mcs.json esportato da Memory Card Studio';
 
-export type ImportedProject = Pick<Project, 'name' | 'category' | 'template_id' | 'design'>;
+export type ImportedProject = Pick<Project, 'name' | 'category' | 'template_id' | 'design'> & {
+  /** Impostazioni dei supporti (campo facoltativo, vedi `ProjectFile.supports`); da validare con `sanitizeSupports`. */
+  supports?: unknown;
+};
 
 /** Contenuto del file `.mcs.json` (JSON compatto, come nella versione originale). */
 export function serializeProject(project: ImportedProject): string {
@@ -14,6 +17,7 @@ export function serializeProject(project: ImportedProject): string {
     category: project.category,
     template_id: project.template_id,
     design: project.design,
+    ...(project.supports === undefined ? {} : { supports: project.supports }),
   };
   return JSON.stringify(file);
 }
@@ -43,5 +47,6 @@ export function parseProject(text: string): ImportedProject {
     category: data.category ?? 'eventi',
     template_id: data.template_id ?? null,
     design,
+    ...(data.supports === undefined ? {} : { supports: data.supports }),
   };
 }

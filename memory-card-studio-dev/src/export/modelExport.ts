@@ -62,6 +62,35 @@ export function buildCardStls(solid: CardSolid): { name: string; data: Uint8Arra
   });
 }
 
+export interface PlateParts {
+  parts: ThreeMfPart[];
+  width: number;
+  height: number;
+}
+
+/**
+ * Parti di card e supporti già posizionate sul piatto secondo `layout` (l'ordine dei `placements` è
+ * card, poi i supporti). È la stessa funzione per `piatto.3mf` e per l'anteprima del piatto: le due
+ * viste non possono divergere.
+ */
+export function buildPlateParts(solid: CardSolid, supports: readonly NamedSupport[], layout: Layout): PlateParts {
+  const plate: ThreeMfPart[] = [];
+  let maxX = 0, maxY = 0;
+  const minX = Math.min(...layout.placements.map((p) => p.x));
+  const minY = Math.min(...layout.placements.map((p) => p.y));
+  const put = (label: string, parts: ThreeMfPart[], x: number, y: number, w: number, d: number) => {
+    maxX = Math.max(maxX, x + w);
+    maxY = Math.max(maxY, y + d);
+    for (const p of parts) plate.push({ name: `${label} - ${p.name}`, color: p.color, mesh: transformMesh(p.mesh, IDENTITY_BASIS, [x - minX, y - minY, 0]) });
+  };
+  put(solid.name, toParts(solid), layout.placements[0]!.x, layout.placements[0]!.y, solid.width, solid.height);
+  supports.forEach((s, i) => {
+    const pl = layout.placements[i + 1]!;
+    put(s.name, s.components.parts.map((p) => ({ name: p.name, color: p.color, mesh: p.mesh })), pl.x, pl.y, s.components.size[0], s.components.size[1]);
+  });
+  return { parts: plate, width: maxX - minX, height: maxY - minY };
+}
+
 export interface ModelZipInput {
   solid: CardSolid;
   supports?: NamedSupport[];
@@ -111,21 +140,8 @@ export async function exportModelZip(input: ModelZipInput): Promise<ModelZipResu
   if (supports.length > 0) {
     if (!layout.ok) warnings.push(...layout.warnings, 'piatto.3mf non creato: card e supporti non entrano tutti nel piatto.');
     else {
-      const plate: ThreeMfPart[] = [];
-      let maxX = 0, maxY = 0;
-      const minX = Math.min(...layout.placements.map((p) => p.x));
-      const minY = Math.min(...layout.placements.map((p) => p.y));
-      const put = (label: string, parts: ThreeMfPart[], x: number, y: number, w: number, d: number) => {
-        maxX = Math.max(maxX, x + w);
-        maxY = Math.max(maxY, y + d);
-        for (const p of parts) plate.push({ name: `${label} - ${p.name}`, color: p.color, mesh: transformMesh(p.mesh, IDENTITY_BASIS, [x - minX, y - minY, 0]) });
-      };
-      put(solid.name, toParts(solid), layout.placements[0]!.x, layout.placements[0]!.y, solid.width, solid.height);
-      supports.forEach((s, i) => {
-        const pl = layout.placements[i + 1]!;
-        put(s.name, s.components.parts.map((p) => ({ name: p.name, color: p.color, mesh: p.mesh })), pl.x, pl.y, s.components.size[0], s.components.size[1]);
-      });
-      files['piatto.3mf'] = await createZip(buildThreeMfFiles({ name: 'Piatto card e supporti', width: maxX - minX, height: maxY - minY, parts: plate, date: input.date }));
+      const plate = buildPlateParts(solid, supports, layout);
+      files['piatto.3mf'] = await createZip(buildThreeMfFiles({ name: 'Piatto card e supporti', width: plate.width, height: plate.height, parts: plate.parts, date: input.date }));
     }
   }
 
