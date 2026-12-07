@@ -19,7 +19,7 @@ import type { Mode } from '../domain/types.ts';
 import { flattenPath, type Polygon } from './flatten.ts';
 import { capAt, wallsOf } from './solids.ts';
 import { extrudeProfile } from './extrude.ts';
-import { IDENTITY_BASIS, type MeshReport, mergeMeshes, transformMesh, validateMesh, weldVertices } from './meshTools.ts';
+import { IDENTITY_BASIS, type MeshReport, degenerateTriangles, mergeMeshes, transformMesh, validateMesh, weldVertices } from './meshTools.ts';
 import type { Mesh } from './mesh.ts';
 import type { CardModel, ModelPart } from './model.ts';
 import { IDENTITY } from './matrix.ts';
@@ -79,7 +79,30 @@ function checkModel(model: CardModel): string[] {
 }
 
 const prisms = (regions: Region[], z0: number, height: number): Mesh =>
-  mergeMeshes(regions.map((r) => extrudeProfile(regionProfile(r), height, z0)));
+  mergeMeshes(regions.map((r) => extrudeRegion(r, height, z0)));
+
+/**
+ * Estrude una regione. Con punti esattamente allineati (tipico dei contorni vettorizzati da una foto) la
+ * triangolazione può dover chiudere la forma con un triangolo di area nulla: in quel caso si riprova spostando
+ * i vertici di frazioni di micron (0,3–1 µm, ben sotto la risoluzione di stampa) in modo deterministico.
+ */
+function extrudeRegion(r: Region, height: number, z0: number): Mesh {
+  const profile = regionProfile(r);
+  const first = extrudeProfile(profile, height, z0);
+  if (degenerateTriangles(first) === 0) return first;
+  for (const amp of [3e-4, 1e-3, 3e-3]) {
+    let k = 0;
+    const jitter = (v: number): number => v + amp * Math.sin(12.9898 * ++k + 78.233 * v);
+    const moved = profile.map((ring) => ring.map(([x, y]): [number, number] => [jitter(x), jitter(y)]));
+    try {
+      const m = extrudeProfile(moved, height, z0);
+      if (degenerateTriangles(m) === 0) return m;
+    } catch {
+      /* ProfileError: si prova con uno spostamento maggiore */
+    }
+  }
+  return first;
+}
 
 const explain = (what: string, e: unknown): string => {
   if (e instanceof ProfileError || e instanceof PolygonOpsError) return `${what}: ${e.message}`;

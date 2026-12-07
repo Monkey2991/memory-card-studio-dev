@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -49,6 +50,20 @@ async function t(name, fn, opts = {}) {
     results.push([name, false]);
     console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n').slice(0, 6).join('\n     ')}`);
   } finally { await ctx.close(); }
+}
+
+/** PNG in scala di grigi generato qui (nessun file di prova nel repository): disco con foro e quadrato neri su bianco. */
+function makePng(w = 160, h = 120) {
+  const raw = Buffer.alloc((w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const d = Math.hypot(x - 50, y - 60);
+    raw[y * (w + 1) + 1 + x] = (d < 40 && d > 16) || (x > 105 && x < 145 && y > 25 && y < 70) ? 0 : 255;
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 const ready = (page) => page.waitForFunction(() => !document.querySelector('[role=status].busy') && !/Calcolo/.test(document.querySelector('[data-testid=statusbar]')?.textContent ?? 'Calcolo'), null, { timeout: 60000 });
 const download = async (page, id) => {
@@ -162,6 +177,43 @@ await t('dopo il riavvio «Salva» aggiorna il progetto invece di duplicarlo', a
   await page.getByTestId('tab-mine').click();
   assert.equal(await page.getByTestId('project-open').count(), 1, 'un solo progetto nell\'archivio');
   await page.getByTestId('my-projects').getByText('Unico modificato').waitFor();
+});
+
+await t('foto o logo: si carica un PNG, si regola la sagoma e diventa un elemento esportabile', async (page) => {
+  const n = await page.getByTestId('element-item').count();
+  await page.getByTestId('add-photo').click();
+  await page.getByTestId('photo-file').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: makePng() });
+  await page.getByTestId('photo-preview').waitFor();
+  assert.match(await page.getByTestId('photo-count').textContent(), /3 contorni/);
+  await page.getByTestId('photo-add').click();
+  assert.equal(await page.getByTestId('element-item').count(), n + 1);
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  const stl = await download(page, 'export-stl');
+  assert.ok(stl.data.length > 84 && stl.data.length === 84 + stl.data.readUInt32LE(80) * 50);
+});
+
+await t('foto o logo: un file che non è un\'immagine dà un errore chiaro', async (page) => {
+  await page.getByTestId('add-photo').click();
+  await page.getByTestId('photo-file').setInputFiles({ name: 'finto.png', mimeType: 'image/png', buffer: Buffer.from('non sono un\'immagine') });
+  await page.getByTestId('photo-error').waitFor();
+  assert.equal(await page.getByTestId('photo-add').isDisabled(), true);
+});
+
+await t('il segnaposto «Foto» di un modello si sostituisce con la propria immagine', async (page) => {
+  await page.getByTestId('btn-projects').click();
+  await page.getByTestId('tpl-animali-foto').click();
+  await page.getByTestId('tab-card').waitFor();
+  await ready(page);
+  await page.getByTestId('element-item').filter({ hasText: 'Foto' }).first().click();
+  await page.getByTestId('image-placeholder').waitFor();
+  await page.getByTestId('replace-image').click();
+  await page.getByTestId('photo-file').setInputFiles({ name: 'amico.png', mimeType: 'image/png', buffer: makePng() });
+  await page.getByTestId('photo-add').click();
+  await page.waitForFunction(() => !document.querySelector('[data-testid=image-placeholder]'));
+  await ready(page);
+  assert.equal(await page.getByTestId('element-item').filter({ hasText: 'amico' }).count(), 1);
+  assert.equal(await page.getByTestId('element-item').filter({ hasText: 'Immagine' }).count(), 0);
 });
 
 await t('esporta .mcs.json e lo reimporta', async (page) => {

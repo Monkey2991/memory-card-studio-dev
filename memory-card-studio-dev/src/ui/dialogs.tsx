@@ -10,7 +10,7 @@ import { iconToSvg, importSvg, svgIconToElement } from '../import/svgImport.ts';
 import { catalog } from './runtime.ts';
 import type { KeyValueStore } from '../app/persistence.ts';
 
-function Modal({ title, onClose, children, testId }: { title: string; onClose: () => void; children: ReactNode; testId: string }) {
+export function Modal({ title, onClose, children, testId }: { title: string; onClose: () => void; children: ReactNode; testId: string }) {
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal" role="dialog" aria-label={title} data-testid={testId} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>

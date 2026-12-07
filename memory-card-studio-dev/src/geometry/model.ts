@@ -103,11 +103,11 @@ export function buildModel(design: Design, name: string, textPath: TextPathProvi
   design.elements.forEach((el, index) => {
     if (!el.visible) return;
     if (el.type === 'image') {
-      if (el.src) {
-        warnings.push(
-          `La foto "${el.name}" non è inclusa nel 3D: usa "Vettorizza per il 3D" per stamparla in rilievo.`,
-        );
-      }
+      problems.push(
+        el.src
+          ? `L'immagine "${el.name}" non può essere stampata così com'è: aprila dall'elenco e usa «Carica foto o logo» per trasformarla in una sagoma in rilievo, oppure nascondila.`
+          : `"${el.name}" è un segnaposto: carica la tua foto o il tuo logo («Carica foto o logo» nel pannello dell'elemento) oppure nascondilo, altrimenti la card verrebbe stampata senza.`,
+      );
       return;
     }
     if (el.type === 'text') {

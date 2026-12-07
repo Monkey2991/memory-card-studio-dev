@@ -71,3 +71,5 @@ input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var
   .save-state { margin-left: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.photo-preview { background: repeating-conic-gradient(var(--line) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 8px 0; color: var(--ink); }
+.photo-preview svg { display: block; width: 100%; max-height: 260px; }

@@ -92,7 +92,7 @@ export function CardPanel({ doc }: { doc: Doc }) {
 
 const typeLabel = (e: DesignElement): string => (e.type === 'text' ? 'Testo' : e.type === 'icon' ? (e.layer === 'decorazioni' ? 'Decorazione' : 'Icona') : 'Foto');
 
-export function ElementList({ doc, selectedId, onAddIcon }: { doc: Doc; selectedId: string | null; onAddIcon: () => void }) {
+export function ElementList({ doc, selectedId, onAddIcon, onAddPhoto }: { doc: Doc; selectedId: string | null; onAddIcon: () => void; onAddPhoto: () => void }) {
   const els = doc.design.elements;
   const sel = els.find((e) => e.id === selectedId) ?? null;
   const card = doc.design.card;
@@ -109,6 +109,9 @@ export function ElementList({ doc, selectedId, onAddIcon }: { doc: Doc; selected
         </button>
         <button type="button" className="btn" data-testid="add-icon" onClick={onAddIcon}>
           + Icona / SVG
+        </button>
+        <button type="button" className="btn" data-testid="add-photo" onClick={onAddPhoto}>
+          + Foto / logo
         </button>
       </div>
       {els.length === 0 ? <p className="empty">La card è vuota. Aggiungi un testo o un'icona.</p> : null}
@@ -149,7 +152,7 @@ export function ElementList({ doc, selectedId, onAddIcon }: { doc: Doc; selected
 // ---------------------------------------------------------------------------------------------
 // Proprietà dell'elemento
 
-export function ElementPanel({ doc, selectedId }: { doc: Doc; selectedId: string | null }) {
+export function ElementPanel({ doc, selectedId, onReplaceImage }: { doc: Doc; selectedId: string | null; onReplaceImage: (id: string) => void }) {
   const el = doc.design.elements.find((e) => e.id === selectedId);
   if (!el) return <div className="panel-body" data-testid="panel-element"><p className="empty">Seleziona un elemento dall'elenco per modificarne le proprietà.</p></div>;
   const set = (patch: Partial<DesignElement> & Record<string, unknown>, key?: string) => act((d) => updateElement(d, el.id, patch), key ? `${el.id}:${key}` : undefined);
@@ -163,6 +166,12 @@ export function ElementPanel({ doc, selectedId }: { doc: Doc; selectedId: string
         <NumberField label="Altezza del rilievo (0 = come la card)" unit="mm" value={el.relief ?? 0} min={0} max={4} step={0.1} onChange={(v) => set({ relief: v === 0 ? null : v }, 'relief')} />
         <ColorField label="Colore" value={el.color} testId="el-color" onChange={(v) => set({ color: v }, 'color')} />
       </Section>
+      {el.type === 'image' ? (
+        <div className="notice warn" role="alert" data-testid="image-placeholder">
+          <p>Questa immagine è un segnaposto: così com'è <strong>non viene stampata</strong>. Carica la tua foto o il tuo logo per trasformarla in una sagoma in rilievo.</p>
+          <button type="button" className="btn primary" data-testid="replace-image" onClick={() => onReplaceImage(el.id)}>Carica foto o logo</button>
+        </div>
+      ) : null}
       {el.type === 'text' ? <TextProps el={el} set={set} /> : null}
       {el.type === 'icon' ? (
         <Section title="Dimensione">

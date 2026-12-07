@@ -17,7 +17,18 @@ const empty = () => {
 for (const t of TEMPLATES) {
   test(`modello «${t.name}»: costruzione ed esportazione ZIP con font reali`, async () => {
     const doc = docFromTemplate(t.id)!;
+    const hasPlaceholder = doc.design.elements.some((e) => e.type === 'image');
     const ev = evaluate(doc, textPath);
+    if (hasPlaceholder) {
+      // Il segnaposto della foto non si stampa: l'esportazione resta bloccata finché non lo si sostituisce o nasconde.
+      assert.equal(ev.canExport, false);
+      assert.match(ev.checks.find((c) => c.id === 'card-bloccanti')?.detail ?? '', /segnaposto/);
+      const hidden = { ...doc, design: { ...doc.design, elements: doc.design.elements.map((e) => (e.type === 'image' ? { ...e, visible: false } : e)) } };
+      const ev2 = evaluate(hidden, textPath);
+      assert.equal(ev2.canExport, true, ev2.errors.join(' | '));
+      assert.ok((await exportFile('zip', ev2, hidden)).data.length > 1000);
+      return;
+    }
     assert.equal(ev.canExport, true, ev.errors.join(' | '));
     const zip = await exportFile('zip', ev, doc);
     assert.ok(zip.data.length > 1000);

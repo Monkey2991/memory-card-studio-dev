@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type Doc, newDoc, addElement } from '../app/appState.ts';
+import { type Doc, newDoc, addElement, removeElement } from '../app/appState.ts';
 import { type Evaluation, evaluate } from '../app/pipeline.ts';
 import { clearDraft, docFromFileText, docToFileText, loadDraft, saveDraft, saveProject } from '../app/persistence.ts';
 import { safeFileName } from '../export/filename.ts';
@@ -7,6 +7,7 @@ import { newProjectId } from '../domain/defaults.ts';
 import { INVALID_FILE_MESSAGE } from '../export/projectFile.ts';
 import { ChecksPanel, CardPanel, ElementList, ElementPanel, ExportPanel, type ExportNotice, SupportsPanel } from './panels.tsx';
 import { IconDialog, ProjectsDialog } from './dialogs.tsx';
+import { PhotoDialog } from './PhotoDialog.tsx';
 import { ViewerPane } from './ViewerPane.tsx';
 import { browserKv, downloadText, loadFonts, store, useStore, type FontsState } from './runtime.ts';
 
@@ -35,7 +36,8 @@ export function App() {
   const [ev, setEv] = useState<Evaluation | null>(null);
   const [busy, setBusy] = useState(true);
   const [tab, setTab] = useState<Tab>('card');
-  const [dialog, setDialog] = useState<'icons' | 'projects' | null>(null);
+  const [dialog, setDialog] = useState<'icons' | 'projects' | 'photo' | null>(null);
+  const [photoTarget, setPhotoTarget] = useState<string | null>(null);
   const [notice, setNotice] = useState<ExportNotice | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [projectId, setProjectId] = useState(() => newProjectId());
@@ -217,7 +219,7 @@ export function App() {
       <main className="workspace">
         <aside className="left" aria-label="Elementi">
           <h2>Elementi</h2>
-          <ElementList doc={doc} selectedId={ui.selectedId} onAddIcon={() => setDialog('icons')} />
+          <ElementList doc={doc} selectedId={ui.selectedId} onAddIcon={() => setDialog('icons')} onAddPhoto={() => { setPhotoTarget(null); setDialog('photo'); }} />
         </aside>
         <section className="center" aria-label="Anteprima">
           <ViewerPane ev={ev} busy={busy} mode={ui.viewMode} useSupport={ui.useSupport} />
@@ -232,7 +234,7 @@ export function App() {
             ))}
           </div>
           {tab === 'card' ? <CardPanel doc={doc} /> : null}
-          {tab === 'elemento' ? <ElementPanel doc={doc} selectedId={ui.selectedId} /> : null}
+          {tab === 'elemento' ? <ElementPanel doc={doc} selectedId={ui.selectedId} onReplaceImage={(id) => { setPhotoTarget(id); setDialog('photo'); }} /> : null}
           {tab === 'supporti' ? <SupportsPanel doc={doc} ev={ev} viewSupport={ui.useSupport} /> : null}
           {tab === 'verifiche' ? <ChecksPanel ev={ev} busy={busy} /> : null}
           {tab === 'esporta' ? <ExportPanel doc={doc} ev={ev} notice={notice} onNotice={setNotice} /> : null}
@@ -246,6 +248,21 @@ export function App() {
           setDialog(null);
         }} />
       ) : null}
+      {dialog === 'photo' ? (() => {
+        const old = photoTarget ? doc.design.elements.find((e) => e.id === photoTarget) : undefined;
+        return (
+          <PhotoDialog card={doc.design.card} target={old ? { x: old.x, y: old.y, size: Math.max(old.width, old.height) } : undefined} onClose={() => setDialog(null)} onAdd={(el) => {
+            store.update((d) => {
+              let next = addElement(d, { ...el, ...(old ? { rotation: old.rotation, name: el.name } : {}) });
+              if (old) next = removeElement(next, old.id);
+              return next;
+            });
+            store.setUi({ selectedId: el.id });
+            setDialog(null);
+            setPhotoTarget(null);
+          }} />
+        );
+      })() : null}
       {dialog === 'projects' ? (
         <ProjectsDialog kv={kvEnv.kv} persistent={kvEnv.persistent} currentId={projectId} onClose={() => setDialog(null)} onError={(m) => say('error', m)}
           onTemplate={(d) => { if (confirmDiscard()) replaceDoc(d, newProjectId(), true); }}
