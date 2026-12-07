@@ -25,6 +25,7 @@ import type { CardModel, ModelPart } from './model.ts';
 import { IDENTITY } from './matrix.ts';
 import { type Region, PolygonOpsError, intersectionArea, regionProfile, regionsArea, resolveFill, resolveFillReport, resolveRegions } from './polygonOps.ts';
 import { ProfileError } from './triangulate.ts';
+import { MIN_FEATURE_WIDTH, thinFeatures } from './thinFeatures.ts';
 
 export interface CardSolidPart {
   id: string;
@@ -137,6 +138,15 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
     try {
       const { regions, overlaps } = resolveFillReport(flattenPath(part.d, part.transform, model.height), part.fillRule);
       if (overlaps > 0) warnings.push(`"${part.name}": ${overlaps} coppie di lettere o forme si sfiorano a pochi micron e non si sono potute unire: restano shell separate leggermente sovrapposte (controlla nello slicer).`);
+      if (regions.length > 0) {
+        const thin = thinFeatures(regions);
+        if (thin.zones > 0) {
+          const what = part.mode === 'inciso' ? 'scanalature' : 'rilievi';
+          warnings.push(
+            `"${part.name}": ${thin.zones === 1 ? 'una zona' : `${thin.zones} zone`} con ${what} più stretti di ${String(MIN_FEATURE_WIDTH).replace('.', ',')} mm (circa ${thin.area.toFixed(1).replace('.', ',')} mm²): con un ugello da 0,4 mm potrebbero non stamparsi o uscire incomplete. Ingrandisci l'elemento o scegli un carattere o un disegno più robusto.`,
+          );
+        }
+      }
       if (regions.length === 0) warnings.push(`"${part.name}": nessuna geometria (percorso vuoto o troppo piccolo): ignorato.`);
       else regionsOf.set(part, regions);
     } catch (e) {

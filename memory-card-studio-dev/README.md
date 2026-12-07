@@ -36,7 +36,14 @@ Serve Node ≥ 22.6. `npm run test:browser` richiede Playwright con Chromium e n
 - **Anteprima 3D**: costruita dalle stesse mesh che vengono esportate (una sola valutazione `planModel` alimenta anteprima, verifiche ed esportazione). Viste: *Card*, *In uso* (card montata nel supporto scelto), *Piatto* (disposizione sul piatto 256 × 256 mm). Si può ruotare, zoomare, cambiare vista e nascondere gruppi di parti.
 - **Supporti**: da tavolo, a parete, cavalletto rimovibile; ciascuno abilitabile, con colore, orientamento e parametri, e verificato sulla misura della card.
 - **Salvataggio**: «Salva» scrive nell'archivio locale (localStorage) con rilettura di controllo; una bozza automatica viene proposta al riavvio; «Esporta .mcs.json» e l'importazione dalla finestra Progetti permettono di spostare i progetti. Se il browser non permette di scrivere, l'interfaccia lo dice. Il file `.mcs.json` porta anche le impostazioni dei supporti (campo opzionale `supports`; i file senza il campo restano identici a prima).
+- **Foto e logo**: «+ Foto / logo» carica un'immagine (PNG, JPEG, WebP, GIF), la riduce a 600 px e la trasforma in una sagoma vettoriale in rilievo con soglia, dettaglio e inversione regolabili. I segnaposto dei modelli «Foto del mio amico» e «Targa con logo» si sostituiscono dal pannello dell'elemento; finché restano segnaposto l'esportazione è bloccata. Una foto sfumata diventa una macchia: funzionano bene loghi e immagini contrastate.
 - **Esportazione**: STL (tutte le parti come shell separate, senza unione booleana), 3MF della card, 3MF del piatto, ZIP completo. Ogni esportazione è rifiutata se le verifiche geometriche non sono superate.
+
+## Verifiche di stampabilità (Fase 7)
+
+- **Bloccano l'esportazione** (la card resta visibile in anteprima): testo con caratteri che il font non ha (emoji, ideogrammi…), font non caricato, segnaposto di foto non sostituiti, rilievi che sporgono dalla card per più di 0,5 mm².
+- **Avvisi che non bloccano**: testo o icona vuoti; sporgenze minori; **rilievi o scanalature più stretti di 0,4 mm** (ugello da 0,4 mm; apertura morfologica su griglia da 0,05 mm, zone sotto 0,2 mm² ignorate perché sono punte di spigoli). I caratteri corsivi sottili (Great Vibes, Amatic) sotto circa 8 mm li generano: è una misura reale, non un falso allarme.
+- Il superamento delle verifiche **non** garantisce la stampa.
 
 ## Verifiche e limiti dichiarati
 
@@ -44,7 +51,9 @@ Serve Node ≥ 22.6. `npm run test:browser` richiede Playwright con Chromium e n
 - **Manifold WASM non è integrato**: `manifold-3d` non era installabile nell'ambiente di sviluppo. Non vengono eseguite operazioni booleane tra solidi: le parti restano shell separate.
 - **three e vite non usati**: non installabili nell'ambiente; l'anteprima usa un visualizzatore WebGL scritto per il progetto e la build usa esbuild.
 - Il controllo dei tipi dell'interfaccia in sviluppo è stato fatto con un file di tipi locale per React (`shims/react.d.ts`, `tsconfig.local.json`); la verifica ufficiale è `npm run typecheck` con `@types/react` reali (CI).
-- Font: niente kerning, legature, CFF né font variabili. Elementi immagine/foto non supportati dal solido della card.
+- Font: niente kerning, legature, CFF né font variabili.
+- Foto e logo diventano sagome a due livelli (nessuna gradazione di grigi o di altezza).
+- La verifica dello spessore minimo è una stima su griglia (±0,05 mm) e non controlla ponti, sbalzi o aderenza.
 - Il calcolo del modello avviene nel thread principale (card grandi con molto testo possono rallentare l'interfaccia).
 - Test del browser eseguiti in Chromium con WebGL software; non provati su altri browser.
 

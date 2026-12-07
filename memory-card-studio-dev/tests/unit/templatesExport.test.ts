@@ -74,3 +74,24 @@ test('elemento fuori dalla card: esportazione bloccata', () => {
   assert.equal(ev.canExport, false);
   assert.match(ev.checks.find((k) => k.id === 'card-bloccanti')?.detail ?? '', /sporge dal contorno/);
 });
+
+test('tratti sottili: testo robusto senza avviso, corsivo piccolo con avviso ben visibile ma senza bloccare', () => {
+  const grosso = evaluate(addElement(empty(), textElement('Marta Rossi', 42.5, 55, 12, 'Nunito', '#000000')), textPath);
+  assert.equal(grosso.warnings.filter((w) => /più stretti/.test(w)).length, 0);
+  const fino = evaluate(addElement(empty(), textElement('Marta Rossi', 42.5, 55, 3, 'GreatVibes', '#000000')), textPath);
+  const w = fino.warnings.filter((x) => /più stretti di 0,4 mm/.test(x));
+  assert.equal(w.length, 1);
+  assert.match(w[0]!, /Marta Rossi/);
+  assert.equal(fino.canExport, true, 'è un avviso di stampabilità, non un errore geometrico');
+  assert.equal(fino.checks.find((c) => c.id === 'card-avvisi')?.status, 'avviso', 'compare tra le verifiche');
+});
+
+test('un disegno con una linea di 0,2 mm segnala la zona sottile', () => {
+  const d = empty();
+  const doc = addElement(d, {
+    ...textElement('x', 42.5, 55, 8, 'Nunito', '#000000'),
+    type: 'icon', name: 'Filo', iconKey: undefined, d: 'M0,0 H100 V0.5 H0 Z', vbW: 100, vbH: 100, fillRule: 'nonzero', width: 60, height: 60,
+  } as never);
+  const ev = evaluate(doc, textPath);
+  assert.ok(ev.warnings.some((x) => /"1\. Filo".*più stretti/.test(x)), ev.warnings.join(' | '));
+});
