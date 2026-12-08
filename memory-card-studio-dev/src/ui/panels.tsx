@@ -17,7 +17,6 @@ const SHAPES: { value: CardShape; label: string }[] = [
   { value: 'arco', label: 'Arco' },
   { value: 'cuore', label: 'Cuore' },
   { value: 'stella', label: 'Stella' },
-  { value: 'ondulata', label: 'Ondulata' },
   { value: 'esagono', label: 'Esagono' },
   { value: 'ottagono', label: 'Ottagono' },
 ];

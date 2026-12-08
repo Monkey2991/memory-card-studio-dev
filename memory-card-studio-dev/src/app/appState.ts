@@ -8,6 +8,7 @@
 import { cardDefaults, CARD_PRESETS, emptyDesign, newElementId } from '../domain/defaults.ts';
 import { TEMPLATES } from '../domain/templates.ts';
 import type { BorderSettings, CardSettings, Design, DesignElement, FrameSettings } from '../domain/types.ts';
+import { HEART_ASPECT, STAR_ASPECT } from '../geometry/shapes.ts';
 import type { SupportKind } from '../geometry/supports/common.ts';
 import { CARD_LIMITS } from '../geometry/supports/common.ts';
 import type { PrintOrientation } from '../geometry/supports/components.ts';
@@ -128,6 +129,14 @@ export function setCard(doc: Doc, patch: Partial<CardSettings>): Doc {
   next.reliefHeight = clamp(finite(next.reliefHeight, c.reliefHeight), 0.2, 4);
   next.engraveDepth = clamp(finite(next.engraveDepth, c.engraveDepth), 0.1, Math.max(0.1, next.baseThickness - 0.4));
   next.cornerRadius = clamp(finite(next.cornerRadius, c.cornerRadius), 0, Math.min(next.width, next.height) / 2);
+  // Cuore e stella restano proporzionati: la dimensione modificata decide l'altra (la stella è regolare solo così).
+  const aspect = next.shape === 'cuore' ? HEART_ASPECT : next.shape === 'stella' ? STAR_ASPECT : null;
+  if (aspect !== null && ('shape' in patch || 'width' in patch || 'height' in patch)) {
+    if ('height' in patch && !('width' in patch) && !('shape' in patch)) next.width = clamp(next.height / aspect, CARD_LIMITS.minSide, CARD_LIMITS.maxSide);
+    next.height = clamp(next.width * aspect, CARD_LIMITS.minSide, CARD_LIMITS.maxSide);
+    next.width = next.height / aspect;
+    next.cornerRadius = clamp(finite(next.cornerRadius, c.cornerRadius), 0, Math.min(next.width, next.height) / 2);
+  }
   if ('width' in patch || 'height' in patch) {
     next.preset = CARD_PRESETS.find((p) => p.w === next.width && p.h === next.height)?.id ?? 'custom';
   }

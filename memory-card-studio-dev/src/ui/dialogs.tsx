@@ -6,7 +6,7 @@ import { CATEGORIES } from '../domain/categories.ts';
 import { ICON_CATEGORIES, type CatalogIcon, catalogIconToElement, searchIcons } from '../domain/iconCatalog.ts';
 import { TEMPLATES } from '../domain/templates.ts';
 import type { IconElement } from '../domain/types.ts';
-import { iconToSvg, importSvg, svgIconToElement } from '../import/svgImport.ts';
+import { type SvgIcon, iconToSvg, importSvg, svgIconToElement } from '../import/svgImport.ts';
 import { catalog } from './runtime.ts';
 import type { KeyValueStore } from '../app/persistence.ts';
 
@@ -33,6 +33,7 @@ export function IconDialog({ card, onPick, onClose }: { card: { width: number; h
   const [asDeco, setAsDeco] = useState(false);
   const [svgMsg, setSvgMsg] = useState<{ ok: boolean; text: string; warnings: string[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ name: string; icon: SvgIcon; warnings: string[]; regions: number; holes: number; shapes: number } | null>(null);
   const result = useMemo(() => searchIcons(catalog, { text, ...(cat ? { categories: [cat] } : {}), limit: 96 }), [text, cat]);
   const size = Math.round(Math.min(card.width, card.height) * 0.3);
 
@@ -47,11 +48,53 @@ export function IconDialog({ card, onPick, onClose }: { card: { width: number; h
         setSvgMsg({ ok: false, text: r.error.message, warnings: r.warnings.map((w) => w.message) });
         return;
       }
-      onPick(place(svgIconToElement(r.icon, file.name.replace(/\.svg$/i, ''), card.width / 2, card.height / 2, size, '#2A211D')));
+      setSvgMsg(null);
+      setPending({ name: file.name.replace(/\.svg$/i, ''), icon: r.icon, warnings: r.warnings.map((w) => w.message), regions: r.stats.regions ?? 1, holes: r.stats.holes ?? 0, shapes: r.stats.shapes });
     } catch (e) {
       setSvgMsg({ ok: false, text: e instanceof Error ? e.message : 'File non leggibile.', warnings: [] });
     }
   };
+
+  const confirmPending = () => {
+    if (!pending) return;
+    onPick(place(svgIconToElement(pending.icon, pending.name, card.width / 2, card.height / 2, size, '#2A211D')));
+  };
+
+  if (pending) {
+    const { icon } = pending;
+    const long = Math.max(icon.vbW, icon.vbH);
+    const w = (size * icon.vbW) / long;
+    const h = (size * icon.vbH) / long;
+    const pad = 4;
+    const view = `${-pad} ${-pad} ${card.width + 2 * pad} ${card.height + 2 * pad}`;
+    const tx = (card.width - w) / 2;
+    const ty = (card.height - h) / 2;
+    return (
+      <Modal title="Anteprima SVG" onClose={onClose} testId="dialog-svg-preview">
+        <div className="modal-body">
+          <div className="row" style={{ alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+            <div>
+              <p className="hint">Sagoma estratta ({icon.vbW.toFixed(1)} × {icon.vbH.toFixed(1)})</p>
+              <div data-testid="svg-preview-shape" style={{ width: 160, background: '#fff', border: '1px solid #ddd' }} dangerouslySetInnerHTML={{ __html: iconToSvg(icon, '#2A211D') }} />
+            </div>
+            <div>
+              <p className="hint">Risultato sulla scheda ({card.width} × {card.height} mm)</p>
+              <svg data-testid="svg-preview-card" viewBox={view} width={160} style={{ background: '#fff', border: '1px solid #ddd' }}>
+                <rect x={0} y={0} width={card.width} height={card.height} fill="#f4ece4" stroke="#b9a99a" strokeWidth={0.6} />
+                <svg x={tx} y={ty} width={w} height={h} viewBox={`0 0 ${icon.vbW} ${icon.vbH}`} dangerouslySetInnerHTML={{ __html: `<path d="${icon.d}" fill="#2A211D" fill-rule="${icon.fillRule}"/>` }} />
+              </svg>
+            </div>
+          </div>
+          <p data-testid="svg-preview-stats">Dimensione sulla scheda: {w.toFixed(1)} × {h.toFixed(1)} mm · {pending.regions} {pending.regions === 1 ? 'regione' : 'regioni'} · {pending.holes} {pending.holes === 1 ? 'foro' : 'fori'} · {pending.shapes} {pending.shapes === 1 ? 'forma' : 'forme'} unite</p>
+          {pending.warnings.length ? <div className="notice" data-testid="svg-preview-warnings"><ul>{pending.warnings.map((m, i) => <li key={i}>{m}</li>)}</ul></div> : null}
+          <div className="row">
+            <button type="button" className="btn primary" data-testid="svg-confirm" onClick={confirmPending}>Conferma e inserisci</button>
+            <button type="button" className="btn" data-testid="svg-cancel" onClick={() => { setPending(null); if (fileRef.current) fileRef.current.value = ''; }}>Annulla</button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
     <Modal title="Icone e SVG" onClose={onClose} testId="dialog-icons">

@@ -25,7 +25,6 @@ export type CardShape =
   | 'arco'
   | 'cuore'
   | 'stella'
-  | 'ondulata'
   | 'esagono'
   | 'ottagono';
 

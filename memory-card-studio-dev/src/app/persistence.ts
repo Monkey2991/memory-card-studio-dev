@@ -26,7 +26,13 @@ export const docToFileText = (doc: Doc): string =>
 export function docFromFileText(text: string): { doc: Doc; warnings: string[] } {
   const p = parseProject(text);
   const { supports, warnings } = sanitizeSupports(p.supports);
-  return { doc: { name: p.name, category: p.category, templateId: p.template_id, design: p.design, supports }, warnings };
+  let design = p.design;
+  if ((design.card.shape as string | undefined) === 'ondulata') {
+    // La forma ondulata non esiste più: la scheda diventa un rettangolo arrotondato e lo si dice.
+    design = { ...design, card: { ...design.card, shape: 'rettangolo' } };
+    warnings.push('La forma «Bordo ondulato» non è più disponibile: la scheda è stata trasformata in un rettangolo arrotondato.');
+  }
+  return { doc: { name: p.name, category: p.category, templateId: p.template_id, design, supports }, warnings };
 }
 
 function writeVerified(kv: KeyValueStore, key: string, value: string): Result {

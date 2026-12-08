@@ -7,7 +7,9 @@ import { flattenPath } from '../../src/geometry/flatten.ts';
 import { IDENTITY } from '../../src/geometry/matrix.ts';
 import { buildModel } from '../../src/geometry/model.ts';
 import {
+  HEART_ASPECT,
   SHAPE_IDS,
+  STAR_ASPECT,
   boundsOf,
   distanceToPolygon,
   insetPolygon,
@@ -20,6 +22,8 @@ import {
 } from '../../src/geometry/shapes.ts';
 import { parseProject, serializeProject } from '../../src/export/projectFile.ts';
 import { readGolden } from '../helpers.ts';
+import { newDoc, setCard } from '../../src/app/appState.ts';
+import { docFromFileText, docToFileText } from '../../src/app/persistence.ts';
 
 const design = (shape: CardShape | undefined, extra: Partial<Design['card']> = {}): Design =>
   createDesign(cardDefaults({ width: 80, height: 100, cornerRadius: 6, ...(shape ? { shape } : {}), ...extra }), []);
@@ -127,13 +131,6 @@ test('esagono e ottagono: 6 e 8 vertici', () => {
   assert.equal(shapeOutline(design('ottagono').card).length, 8);
 });
 
-test('bordo ondulato: numero intero di onde, perimetro maggiore del rettangolo equivalente', () => {
-  const pts = shapeOutline(design('ondulata').card);
-  const plain = perimeter(shapeOutline(design(undefined).card));
-  assert.ok(perimeter(pts) > plain, 'il bordo ondulato è più lungo');
-  assert.ok(isSimplePolygon(pts));
-});
-
 test('riduzione del contorno: cerchio r=40 ridotto di 5 mm → area π·35²', () => {
   const pts = shapeOutline(design('cerchio').card);
   const inner = insetPolygon(pts, 5);
@@ -235,3 +232,70 @@ for (const shape of NEW_SHAPES) {
     }
   });
 }
+
+// ---- Fase 8: cuore e stella ridisegnati, forma ondulata eliminata ----------------------------
+
+test('la forma ondulata non è più nel catalogo', () => {
+  assert.equal((SHAPE_IDS as readonly string[]).includes('ondulata'), false);
+});
+
+test('stella: cinque punte regolari, simmetria per rotazione di 72° e punte uguali', () => {
+  const o = shapeOutline({ shape: 'stella', width: 80, height: 80 * STAR_ASPECT, cornerRadius: 0 });
+  assert.equal(o.length, 10);
+  assert.ok(isSimplePolygon(o));
+  const cx = o.reduce((s, p) => s + p[0], 0) / 10;
+  const cy = o.reduce((s, p) => s + p[1], 0) / 10;
+  void cy;
+  const tips = o.filter((_, i) => i % 2 === 0);
+  const inner = o.filter((_, i) => i % 2 === 1);
+  // centro della stella: media delle cinque punte
+  const ccx = tips.reduce((s, p) => s + p[0], 0) / 5;
+  const ccy = tips.reduce((s, p) => s + p[1], 0) / 5;
+  const radii = tips.map((p) => Math.hypot(p[0] - ccx, p[1] - ccy));
+  const innerRadii = inner.map((p) => Math.hypot(p[0] - ccx, p[1] - ccy));
+  for (const r of radii) assert.ok(Math.abs(r - radii[0]!) < 1e-6, 'punte alla stessa distanza dal centro');
+  for (const r of innerRadii) assert.ok(Math.abs(r - innerRadii[0]!) < 1e-6, 'incavi alla stessa distanza');
+  assert.ok(Math.abs(innerRadii[0]! / radii[0]! - 0.45) < 1e-6);
+  assert.ok(Math.abs(cx - 40) < 1e-6, 'simmetrica rispetto all\'asse verticale');
+  const bb = [Math.min(...o.map((p) => p[0])), Math.max(...o.map((p) => p[0])), Math.min(...o.map((p) => p[1])), Math.max(...o.map((p) => p[1]))];
+  assert.ok(Math.abs(bb[1]! - bb[0]! - 80) < 1e-6 && Math.abs(bb[3]! - bb[2]! - 80 * STAR_ASPECT) < 1e-6);
+});
+
+test('cuore: contorno semplice, simmetrico, con rientranza in alto e punta in basso', () => {
+  const w = 80;
+  const h = w * HEART_ASPECT;
+  const o = shapeOutline({ shape: 'cuore', width: w, height: h, cornerRadius: 0 });
+  assert.ok(isSimplePolygon(o));
+  assert.ok(Math.abs(signedArea(o)) > 0.5 * w * h * 0.7 && Math.abs(signedArea(o)) < w * h, 'riempie bene il riquadro senza uscirne');
+  // simmetria: per ogni punto esiste il suo speculare (tolleranza 0,05 mm)
+  for (let i = 0; i < o.length; i += 7) {
+    const p = o[i]!;
+    const best = Math.min(...o.map((q) => Math.hypot(q[0] - (w - p[0]), q[1] - p[1])));
+    assert.ok(best < 0.05, `speculare di ${p}`);
+  }
+  const top = o.filter((p) => Math.abs(p[0] - w / 2) < 0.5).map((p) => p[1]);
+  assert.ok(Math.min(...top) > 0.05 * h, 'rientranza sotto il bordo superiore');
+  assert.ok(Math.abs(Math.max(...top) - h) < 1e-6, 'punta sul bordo inferiore');
+});
+
+test('scegliere cuore o stella riporta la scheda alla proporzione naturale e la mantiene', () => {
+  let d = newDoc();
+  d = setCard(d, { shape: 'stella' });
+  assert.ok(Math.abs(d.design.card.height / d.design.card.width - STAR_ASPECT) < 1e-9);
+  d = setCard(d, { width: 100 });
+  assert.ok(Math.abs(d.design.card.height - 100 * STAR_ASPECT) < 1e-9);
+  d = setCard(d, { height: 70 });
+  assert.ok(Math.abs(d.design.card.width - 70 / STAR_ASPECT) < 1e-9);
+  d = setCard(d, { shape: 'cuore' });
+  assert.ok(Math.abs(d.design.card.height / d.design.card.width - HEART_ASPECT) < 1e-9);
+  d = setCard(d, { shape: 'rettangolo', width: 60, height: 90 });
+  assert.equal(d.design.card.height, 90);
+});
+
+test('un vecchio progetto con la forma ondulata si apre come rettangolo, con un avviso', () => {
+  const d = newDoc();
+  const text = docToFileText({ ...d, design: { ...d.design, card: { ...d.design.card, shape: 'ondulata' as never } } });
+  const r = docFromFileText(text);
+  assert.equal(r.doc.design.card.shape, 'rettangolo');
+  assert.ok(r.warnings.some((w) => /Bordo ondulato/.test(w)));
+});

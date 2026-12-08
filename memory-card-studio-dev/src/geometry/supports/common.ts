@@ -335,7 +335,7 @@ export function keyholePolygon(cx: number, cy: number, bigR: number, halfSlot: n
 export type Side = 'alto' | 'basso' | 'sinistra' | 'destra';
 
 /** Forme il cui contorno dipende da `cornerRadius` (verificato da un test su `shapeOutline`). */
-export const RADIUS_DEPENDENT_SHAPES: readonly CardShape[] = ['arco', 'ondulata'];
+export const RADIUS_DEPENDENT_SHAPES: readonly CardShape[] = ['arco'];
 
 export interface ShapeContact {
   /** Vero se la scheda è il rettangolo (o la forma non è riconosciuta: comportamento originale). */

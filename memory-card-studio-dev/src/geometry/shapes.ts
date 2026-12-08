@@ -21,7 +21,6 @@ export const SHAPE_IDS: readonly CardShape[] = [
   'arco',
   'cuore',
   'stella',
-  'ondulata',
   'esagono',
   'ottagono',
 ];
@@ -33,7 +32,6 @@ export const SHAPE_LABELS: Record<CardShape, string> = {
   arco: 'Arco',
   cuore: 'Cuore',
   stella: 'Stella',
-  ondulata: 'Bordo ondulato',
   esagono: 'Esagono',
   ottagono: 'Ottagono',
 };
@@ -162,72 +160,62 @@ function arch(w: number, h: number, cornerRadius: number): Point[] {
   return dedupe(pts);
 }
 
-/** Cuore: curva parametrica classica, adattata al riquadro (verso orario, punta in basso). */
-function heart(w: number, h: number): Point[] {
-  const n = stepsFor(2 * (w + h), 96);
-  const pts: Point[] = [];
-  for (let i = 0; i < n; i++) {
-    const t = (2 * Math.PI * i) / n;
-    const x = 16 * Math.sin(t) ** 3;
-    const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
-    pts.push([x, y]);
-  }
-  return fitToBox(pts, w, h);
-}
+/** Proporzione naturale (altezza / larghezza) del cuore e della stella a cinque punte. */
+export const HEART_ASPECT = 1.05;
+export const STAR_ASPECT = (1 + Math.cos(Math.PI / 5)) / (2 * Math.sin((2 * Math.PI) / 5));
 
-/** Stella a `tips` punte (almeno 3), rapporto tra raggio interno ed esterno 0,5. */
-function star(w: number, h: number, tips = 5): Point[] {
-  const pts: Point[] = [];
-  for (let i = 0; i < tips * 2; i++) {
-    const r = i % 2 === 0 ? 1 : 0.5;
-    const a = -Math.PI / 2 + (Math.PI * i) / tips;
-    pts.push([r * Math.cos(a), r * Math.sin(a)]);
-  }
+/**
+ * Cuore geometrico: due lobi circolari che si sovrappongono un poco (da cui la rientranza in alto) e due lati
+ * rettilinei tangenti ai lobi che scendono alla punta. Costruito con la proporzione naturale `HEART_ASPECT`
+ * (altezza/larghezza); se il riquadro ha un'altra proporzione la forma viene portata a riempirlo, per cui
+ * resta armoniosa solo vicino alla proporzione naturale (l'interfaccia la propone quando si sceglie il cuore).
+ */
+function heart(w: number, h: number): Point[] {
+  const W = 1;
+  const H = HEART_ASPECT;
+  const r = 0.27; // raggio dei lobi
+  const cL: Point = [r, r];
+  const cR: Point = [W - r, r];
+  const tip: Point = [W / 2, H];
+  const angleOf = (c: Point, p: Point) => Math.atan2(p[1] - c[1], p[0] - c[0]);
+  // Punto di tangenza, sul lato esterno del lobo, della retta che parte dalla punta.
+  const tangent = (c: Point, outer: 1 | -1): Point => {
+    const d = Math.hypot(tip[0] - c[0], tip[1] - c[1]);
+    const ang = angleOf(c, tip) + outer * Math.acos(r / d);
+    return [c[0] + r * Math.cos(ang), c[1] + r * Math.sin(ang)];
+  };
+  const tL = tangent(cL, 1);
+  const tR = tangent(cR, -1);
+  const cusp: Point = [W / 2, r - Math.sqrt(r * r - (W / 2 - r) ** 2)];
+  const n = stepsFor(Math.PI * r * Math.max(w, h) * 2, 32);
+  const pts: Point[] = [cusp];
+  // Lobo sinistro: dalla rientranza su, a sinistra e giù fino alla tangente (angoli decrescenti).
+  let a0 = angleOf(cL, cusp);
+  let a1 = angleOf(cL, tL);
+  while (a1 > a0) a1 -= 2 * Math.PI;
+  for (let i = 1; i < n; i++) pts.push([cL[0] + r * Math.cos(a0 + ((a1 - a0) * i) / n), cL[1] + r * Math.sin(a0 + ((a1 - a0) * i) / n)]);
+  pts.push(tL, tip, tR);
+  // Lobo destro: dalla tangente su, verso destra e in alto fino alla rientranza.
+  a0 = angleOf(cR, tR);
+  a1 = angleOf(cR, cusp);
+  while (a1 > a0) a1 -= 2 * Math.PI;
+  for (let i = 1; i < n; i++) pts.push([cR[0] + r * Math.cos(a0 + ((a1 - a0) * i) / n), cR[1] + r * Math.sin(a0 + ((a1 - a0) * i) / n)]);
   return fitToBox(pts, w, h);
 }
 
 /**
- * Bordo ondulato: rettangolo arrotondato il cui perimetro oscilla in modo sinusoidale
- * con un numero intero di onde (la curva si chiude senza salti). Resta dentro il riquadro.
+ * Stella regolare a cinque punte (rapporto interno/esterno 0,45: punte ben definite). Ha la proporzione naturale
+ * `STAR_ASPECT`; con un riquadro diverso viene deformata per riempirlo.
  */
-function wavy(w: number, h: number, cornerRadius: number): Point[] {
-  const amp = Math.max(0.4, Math.min(w, h) * 0.03);
-  const base = roundedRectPoints(amp, amp, w - 2 * amp, h - 2 * amp, Math.max(cornerRadius, amp * 3));
-  const total = perimeter(base);
-  const waves = Math.max(8, Math.round(total / (Math.min(w, h) * 0.2)));
-  const cw = clockwise(base);
-  // Normali verso l'esterno: per un poligono orario con Y verso il basso è (dy, -dx).
-  const dense: Point[] = [];
-  const spacing = 0.4;
-  for (let i = 0; i < cw.length; i++) {
-    const [x1, y1] = cw[i]!;
-    const [x2, y2] = cw[(i + 1) % cw.length]!;
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    const k = Math.max(1, Math.ceil(len / spacing));
-    for (let j = 0; j < k; j++) dense.push([x1 + ((x2 - x1) * j) / k, y1 + ((y2 - y1) * j) / k]);
+function star(w: number, h: number, tips = 5): Point[] {
+  const pts: Point[] = [];
+  const inner = tips === 5 ? 0.45 : 0.5;
+  for (let i = 0; i < tips * 2; i++) {
+    const r = i % 2 === 0 ? 1 : inner;
+    const a = -Math.PI / 2 + (Math.PI * i) / tips;
+    pts.push([r * Math.cos(a), r * Math.sin(a)]);
   }
-  // Ascissa curvilinea di ogni punto, per un numero intero di onde sul perimetro.
-  const cum: number[] = [0];
-  for (let i = 1; i < dense.length; i++) {
-    const a = dense[i - 1]!;
-    const b = dense[i]!;
-    cum.push(cum[i - 1]! + Math.hypot(b[0] - a[0], b[1] - a[1]));
-  }
-  const closed = perimeter(dense);
-  const out: Point[] = [];
-  for (let i = 0; i < dense.length; i++) {
-    const prev = dense[(i - 1 + dense.length) % dense.length]!;
-    const next = dense[(i + 1) % dense.length]!;
-    const tx = next[0] - prev[0];
-    const ty = next[1] - prev[1];
-    const tl = Math.hypot(tx, ty) || 1;
-    const nx = ty / tl;
-    const ny = -tx / tl;
-    const wave = amp * Math.sin((2 * Math.PI * waves * cum[i]!) / closed);
-    const [x, y] = dense[i]!;
-    out.push([x + nx * wave, y + ny * wave]);
-  }
-  return out;
+  return fitToBox(pts, w, h);
 }
 
 /** Elimina punti consecutivi coincidenti. */
@@ -257,8 +245,6 @@ export function shapeOutline(card: Pick<CardSettings, 'shape' | 'width' | 'heigh
       return clockwise(heart(w, h));
     case 'stella':
       return clockwise(star(w, h));
-    case 'ondulata':
-      return clockwise(wavy(w, h, r));
     case 'esagono':
       return clockwise(regularPolygon(6, w, h, -90));
     case 'ottagono':

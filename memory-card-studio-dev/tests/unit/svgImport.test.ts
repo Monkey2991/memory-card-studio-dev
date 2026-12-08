@@ -5,6 +5,7 @@ import { cardDefaults, createDesign } from '../../src/domain/defaults.ts';
 import { flattenPath } from '../../src/geometry/flatten.ts';
 import { IDENTITY } from '../../src/geometry/matrix.ts';
 import { buildModel } from '../../src/geometry/model.ts';
+import { regionsArea, resolveFill } from '../../src/geometry/polygonOps.ts';
 import {
   NORMALIZED_SIZE,
   SVG_LIMITS,
@@ -32,6 +33,8 @@ function fail(text: unknown, code: string) {
 const codes = (r: SvgImportResult) => r.warnings.map((w) => w.code);
 
 /** Area (valore assoluto, somma dei sottopercorsi con segno) di un percorso, dopo l'appiattimento. */
+/** Area reale della sagoma: la regola di riempimento è applicata (sovrapposizioni unite, fori sottratti). */
+const fillArea = (d: string, rule: 'nonzero' | 'evenodd' = 'nonzero'): number => regionsArea(resolveFill(flattenPath(d, IDENTITY, 0), rule));
 const area = (d: string): number =>
   Math.abs(
     flattenPath(d, IDENTITY, 0).reduce((s, poly) => {
@@ -51,9 +54,8 @@ test('path semplice: normalizzato a 256 sul lato lungo, origine in (0,0)', () =>
   const r = ok(svg('<path d="M10 20 H60 V40 H10 Z"/>'));
   assert.equal(r.icon.vbW, 256);
   assert.equal(r.icon.vbH, 102.4); // 50 × 20 → 256 × 102,4
-  assert.equal(r.icon.fillRule, 'nonzero');
-  assert.ok(r.icon.d.startsWith('M0,0'));
-  assert.ok(Math.abs(area(r.icon.d) - 256 * 102.4) < 1e-6);
+  assert.equal(r.icon.fillRule, 'evenodd', 'la silhouette è un insieme di regioni con fori: regola pari-dispari');
+  assert.ok(Math.abs(fillArea(r.icon.d, 'evenodd') - 256 * 102.4) < 1e-3);
   assert.equal(r.stats.shapes, 1);
 });
 
@@ -82,7 +84,10 @@ test('rect, circle, ellipse, polygon e polyline vengono convertiti', () => {
 
 test('percorso con comandi relativi, abbreviati e archi (conversione in curve)', () => {
   const r = ok(svg('<path d="m10 10 h20 v20 h-20 z M50 50 a10 10 0 1 1 20 0 a10 10 0 1 1 -20 0 z"/>'));
-  assert.ok(/C/.test(r.icon.d), 'gli archi diventano curve cubiche');
+  assert.ok(r.stats.shapes >= 1);
+  // quadrato 20×20 + cerchio di raggio 10 (π·100): l'area totale in unità normalizzate lo conferma
+  const scale = r.icon.vbW / 60;
+  assert.ok(Math.abs(fillArea(r.icon.d, 'evenodd') / (scale * scale) - (400 + Math.PI * 100)) < 8, 'archi convertiti in curve vere');
   assert.ok(r.icon.vbW > 0 && r.icon.vbH > 0);
 });
 
@@ -126,12 +131,14 @@ test('unità di misura: mm, cm, in, pt convertiti; percentuali non supportate', 
   assert.equal(pct.stats.shapes, 1);
 });
 
-test('fill-rule evenodd letta da attributo e da style; regole miste segnalate', () => {
+test('fill-rule evenodd letta da attributo e da style; con regole miste ognuna vale per la propria forma', () => {
   assert.equal(ok(svg('<path fill-rule="evenodd" d="M0 0H10V10H0Z"/>')).icon.fillRule, 'evenodd');
   assert.equal(ok(svg('<path style="fill-rule:evenodd" d="M0 0H10V10H0Z"/>')).icon.fillRule, 'evenodd');
-  const mixed = ok(svg('<path fill-rule="evenodd" d="M0 0H100V100H0Z"/><path d="M200 0H210V10H200Z"/>'));
-  assert.ok(codes(mixed).includes('regole-di-riempimento-miste'));
-  assert.equal(mixed.icon.fillRule, 'evenodd', 'vale la regola della forma più grande');
+  // Una forma evenodd con foro e una nonzero con due quadrati sovrapposti nello stesso verso (nessun foro).
+  const mixed = ok(svg('<path fill-rule="evenodd" d="M0 0H100V100H0Z M25 25H75V75H25Z"/><path d="M200 0H220V20H200Z M210 5H230V25H210Z"/>'));
+  assert.equal(mixed.icon.fillRule, 'evenodd');
+  assert.equal(mixed.stats.holes, 1, 'solo il foro della forma evenodd');
+  assert.equal(mixed.stats.regions, 2);
 });
 
 test('foro con evenodd: l’area tiene conto del buco', () => {
@@ -234,9 +241,17 @@ test('elementi invisibili (display none, opacità 0) ignorati', () => {
   assert.ok(codes(r).includes('elemento-invisibile'));
 });
 
-test('forme che si sovrappongono solo in parte: avviso; una dentro l’altra: nessun avviso', () => {
-  assert.ok(codes(ok(svg('<rect width="10" height="10"/><rect x="5" y="5" width="10" height="10"/>'))).includes('forme-sovrapposte'));
-  assert.ok(!codes(ok(svg('<rect width="100" height="100"/><rect x="25" y="25" width="10" height="10"/>'))).includes('forme-sovrapposte'));
+test('forme sovrapposte: vengono unite in un\'unica sagoma, senza buchi nella zona comune', () => {
+  const r = ok(svg('<rect width="10" height="10"/><rect x="5" y="5" width="10" height="10"/>'));
+  assert.ok(!codes(r).includes('forme-sovrapposte'));
+  assert.equal(r.stats.regions, 1);
+  assert.equal(r.stats.holes, 0);
+  const scale = r.icon.vbW / 15;
+  assert.ok(Math.abs(fillArea(r.icon.d, 'evenodd') / (scale * scale) - 175) < 0.5, '100 + 100 − 25 di zona comune');
+  // una forma dentro l'altra (stesso verso) resta un'unica regione piena, non un foro
+  const inner = ok(svg('<rect width="100" height="100"/><rect x="25" y="25" width="10" height="10"/>'));
+  assert.equal(inner.stats.holes, 0);
+  assert.equal(inner.stats.regions, 1);
 });
 
 test('percorso non valido: ignorato con avviso se ce ne sono altri, errore se non resta nulla', () => {
@@ -354,8 +369,9 @@ test('tutte le 74 icone della libreria, esportate come SVG e reimportate, manten
     const h = Math.max(...ys) - Math.min(...ys);
     const scale = NORMALIZED_SIZE / Math.max(w, h);
     assert.ok(Math.abs(r2.icon.vbW - w * scale) < 0.2 && Math.abs(r2.icon.vbH - h * scale) < 0.2, `${icon.key}: dimensioni`);
-    const origArea = area(icon.d) * scale * scale;
-    assert.ok(Math.abs(area(r2.icon.d) - origArea) / origArea < 0.01, `${icon.key}: area ${area(r2.icon.d)} vs ${origArea}`);
+    const origArea = fillArea(icon.d, 'nonzero') * scale * scale;
+    const newArea = fillArea(r2.icon.d, 'evenodd');
+    assert.ok(Math.abs(newArea - origArea) / origArea < 0.01, `${icon.key}: area ${newArea} vs ${origArea}`);
     assert.ok(r.icon.d.length > 0);
   }
 });

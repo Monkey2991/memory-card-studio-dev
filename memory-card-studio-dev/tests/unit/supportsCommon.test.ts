@@ -174,7 +174,7 @@ test('analyzeShapeContact: lati piatti misurati sul contorno reale di ogni forma
   assert.equal(analyzeShapeContact(80, 100, 'forma-inventata').isRectangle, true, 'sconosciuta = comportamento originale');
   assert.equal(all(analyzeShapeContact(80, 100, 'rettangolo')), true);
   // senza nessun tratto rettilineo sui quattro lati
-  for (const shape of ['cerchio', 'ovale', 'cuore', 'stella', 'ondulata'] as const) {
+  for (const shape of ['cerchio', 'ovale', 'cuore', 'stella'] as const) {
     assert.equal(none(analyzeShapeContact(80, 100, shape)), true, shape);
   }
   // arco: base piana, cima curva, lati rettilinei
@@ -247,11 +247,11 @@ test('cardDimsFromSettings e cardDimsFromDesign portano la forma; senza forma il
 });
 
 // ---------------------------------------------------------------------------------------------
-// cornerRadius: arco (e ondulata) dipendono dal raggio degli angoli
+// cornerRadius: l'arco dipende dal raggio degli angoli
 // ---------------------------------------------------------------------------------------------
 
 /** Lunghezza del tratto rettilineo che poggia sul lato inferiore del rettangolo, misurata dal contorno reale. */
-function straightBottom(shape: 'arco' | 'ondulata', width: number, height: number, cornerRadius: number): number {
+function straightBottom(shape: 'arco', width: number, height: number, cornerRadius: number): number {
   const o = shapeOutline({ shape, width, height, cornerRadius });
   let run = 0;
   for (let i = 0; i < o.length; i++) {
@@ -326,7 +326,6 @@ test('arco senza cornerRadius: nessun valore inventato, esito invariato e nota e
   const w = shapeWarnings({ width: 80, height: 100, shape: 'arco' }, 'tavolo');
   assert.equal(w.length, 1);
   assert.ok(w[0]!.includes('raggio degli angoli non è stato indicato'));
-  assert.equal(shapeWarnings({ width: 80, height: 100, shape: 'ondulata' }, 'tavolo').some((m) => m.includes('raggio degli angoli non è stato indicato')), true);
   // le forme che non dipendono dal raggio non producono la nota
   for (const shape of ['cerchio', 'ovale', 'cuore', 'stella', 'esagono', 'ottagono'] as const) {
     assert.equal(shapeWarnings({ width: 80, height: 100, shape }, 'tavolo').some((m) => m.includes('raggio degli angoli')), false, shape);

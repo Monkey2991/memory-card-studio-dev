@@ -16,7 +16,8 @@
  */
 import type { FillRule, IconElement } from '../domain/types.ts';
 import { iconElement } from '../domain/defaults.ts';
-import { parsePath } from '../geometry/flatten.ts';
+import { flattenPath, parsePath } from '../geometry/flatten.ts';
+import { PolygonOpsError, resolveFill, resolveRegions, type Region } from '../geometry/polygonOps.ts';
 import { IDENTITY, multiply, rotation, scaling, translation, type Matrix } from '../geometry/matrix.ts';
 
 export const SVG_LIMITS = {
@@ -47,6 +48,7 @@ export type SvgImportErrorCode =
   | 'geometria-nulla';
 
 export type SvgWarningCode =
+  | 'silhouette-non-unita'
   | 'elemento-non-supportato'
   | 'tratto-ignorato'
   | 'solo-tratto'
@@ -82,7 +84,7 @@ export type SvgImportResult =
       ok: true;
       icon: SvgIcon;
       warnings: SvgWarning[];
-      stats: { elements: number; shapes: number; segments: number };
+      stats: { elements: number; shapes: number; segments: number; regions?: number; holes?: number };
     }
   | { ok: false; error: { code: SvgImportErrorCode; message: string }; warnings: SvgWarning[] };
 
@@ -837,6 +839,31 @@ function emit(segs: Seg[], minX: number, minY: number, scale: number): string {
   return d;
 }
 
+/** Unione delle forme in coordinate normalizzate; `null` se la geometria non si risolve (si usa allora il percorso grezzo). */
+function unionSilhouette(
+  shapes: readonly { segs: Seg[]; fillRule: FillRule }[],
+  minX: number,
+  minY: number,
+  scale: number,
+): { d: string; regions: number; holes: number } | null {
+  try {
+    const sets = shapes.map((s) => ({ rings: flattenPath(emit(s.segs, minX, minY, scale), IDENTITY, 0) }));
+    // Ogni forma, risolta con la propria regola, diventa regioni piene; poi si fa l'unione di tutte.
+    const perShape: Region[][] = shapes.map((s, i) => resolveFill(sets[i]!.rings, s.fillRule));
+    const regions: Region[] = perShape.length === 1
+      ? perShape[0]!
+      : resolveRegions(perShape.map((rs) => ({ rings: rs.flatMap((r) => [r.outer, ...r.holes]) })), (f) => f.some(Boolean));
+    if (regions.length === 0) return null;
+    const ring = (pts: readonly (readonly [number, number])[]) =>
+      `M${pts.map(([x, y]) => `${r3(x)},${r3(-y)}`).join('L')}Z`; // flattenPath ribalta Y: qui si torna a Y verso il basso
+    const d = regions.map((r) => ring(r.outer) + r.holes.map(ring).join('')).join('');
+    return { d, regions: regions.length, holes: regions.reduce((n, r) => n + r.holes.length, 0) };
+  } catch (e) {
+    if (e instanceof PolygonOpsError) return null;
+    throw e;
+  }
+}
+
 const area = (b: [number, number, number, number]): number => (b[2] - b[0]) * (b[3] - b[1]);
 const contains = (a: [number, number, number, number], b: [number, number, number, number]): boolean =>
   a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
@@ -911,6 +938,19 @@ export function importSvg(input: unknown): SvgImportResult {
       throw new ImportError('geometria-nulla', 'Il disegno ha larghezza o altezza nulla.');
     }
     const scale = NORMALIZED_SIZE / longSide;
+
+    // Silhouette: ogni forma si risolve con la propria regola di riempimento e poi tutte si UNISCONO, così forme
+    // sovrapposte, tracciati multipli e fori interni diventano un'unica sagoma senza buchi spuri.
+    const silhouette = unionSilhouette(ctx.shapes, minX, minY, scale);
+    if (silhouette) {
+      return {
+        ok: true,
+        icon: { d: silhouette.d, vbW: r3(w * scale), vbH: r3(h * scale), fillRule: 'evenodd' },
+        warnings,
+        stats: { elements: countNodes(root), shapes: ctx.shapes.length, segments: ctx.state.segmentCount, regions: silhouette.regions, holes: silhouette.holes },
+      };
+    }
+    warn(ctx, 'silhouette-non-unita', 'Non è stato possibile unire le forme in un\'unica sagoma: sono state tenute come nel file, le sovrapposizioni potrebbero risultare vuote.');
 
     // Una sola regola di riempimento per tutta l'icona: vale quella della forma più grande.
     const rules = new Set(ctx.shapes.map((s) => s.fillRule));
