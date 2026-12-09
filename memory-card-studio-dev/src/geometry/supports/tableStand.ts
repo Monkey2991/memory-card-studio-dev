@@ -67,6 +67,12 @@ export interface TableStandParams {
   stabilityMargin: number;
   /** Larghezza del supporto lungo X, in mm; 'auto' = larghezza della scheda. */
   width: number | 'auto';
+  /** Altezza dello schienale lungo la scheda, in mm; 'auto' = 60 % dell'altezza della scheda. */
+  restHeight: number | 'auto';
+  /** Spessore dello schienale, in mm. */
+  restWall: number;
+  /** Larghezza dello schienale, in mm; 'auto' = min(40, larghezza del supporto): il fronte resta libero. */
+  restWidth: number | 'auto';
 }
 
 export const TABLE_STAND_DEFAULTS: Readonly<TableStandParams> = {
@@ -79,6 +85,9 @@ export const TABLE_STAND_DEFAULTS: Readonly<TableStandParams> = {
   extraRear: 'auto',
   stabilityMargin: 8,
   width: 'auto',
+  restHeight: 'auto',
+  restWall: 3,
+  restWidth: 'auto',
 };
 
 /** Altezza minima del labbro anteriore lungo la scheda: sotto questo valore non trattiene la scheda. */
@@ -110,11 +119,16 @@ export function validateTableStand(card: CardDims, params: TableStandParams = TA
   checkRange(issues, 'Margine di stabilità', params.stabilityMargin, ...LIMITS.stabilityMargin);
   if (params.extraRear !== 'auto') checkRange(issues, 'Sporgenza posteriore', params.extraRear, ...LIMITS.extra);
   if (params.width !== 'auto') checkRange(issues, 'Larghezza del supporto', params.width, ...LIMITS.width);
+  checkRange(issues, 'Spessore dello schienale', params.restWall, 1, 20);
+  if (params.restHeight !== 'auto') checkRange(issues, 'Altezza dello schienale', params.restHeight, 20, 180);
+  if (params.restWidth !== 'auto') checkRange(issues, 'Larghezza dello schienale', params.restWidth, 10, BED_SIZE);
   if (issues.length > 0) return issues;
 
   if (params.floorThickness < params.minWall) issues.push(`Spessore del fondo: ${params.floorThickness} mm è sotto la parete minima (${params.minWall} mm).`);
   if (params.frontWall < params.minWall) issues.push(`Labbro anteriore: ${params.frontWall} mm è sotto la parete minima (${params.minWall} mm).`);
   if (params.rearWall < params.minWall) issues.push(`Parete posteriore: ${params.rearWall} mm è sotto la parete minima (${params.minWall} mm).`);
+  if (params.restWall < params.minWall) issues.push(`Spessore dello schienale: ${params.restWall} mm è sotto la parete minima (${params.minWall} mm).`);
+  if (params.restHeight !== 'auto' && params.restHeight > card.height) issues.push(`Altezza dello schienale: ${params.restHeight} mm supera quella della scheda (${card.height} mm).`);
   if (params.gripDepth > card.height / 2) issues.push(`Profondità di presa: ${params.gripDepth} mm supera metà dell'altezza della scheda (${card.height / 2} mm).`);
 
   const slot = card.thickness + 2 * params.clearance;
@@ -172,6 +186,14 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
     profile: buildProfile(zRear),
   });
 
+  // Schienale: lastra dietro la scheda (a distanza `clearance`), più stretta della scheda: il fronte resta libero.
+  const restH = p.restHeight === 'auto' ? Math.max(p.gripDepth + 15, 0.6 * card.height) : p.restHeight;
+  const restWidth = p.restWidth === 'auto' ? Math.min(40, standWidth) : Math.min(p.restWidth, standWidth);
+  const at = (a: number, b: number): [number, number] => [slotFloorCenter[0] + a * cos - b * sin, slotFloorCenter[1] + a * sin + b * cos];
+  const aBack = -slot / 2;
+  const restProfile: Polygon = [at(aBack - p.restWall, p.gripDepth / 2), at(aBack, p.gripDepth / 2), at(aBack, restH), at(aBack - p.restWall, restH)];
+  const restPart: SupportPart = { id: 'schienale', name: 'Schienale posteriore', plane: 'laterale', origin: -restWidth / 2, extrude: restWidth, profile: [restProfile] };
+
   // Massa della card: baricentro a metà altezza sull'asse inclinato, con il bordo inferiore nella fessura.
   const cardMass: Mass = {
     z: slotFloorCenter[0] - (card.height / 2) * sin,
@@ -179,7 +201,7 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
     grams: plaGrams(card.width * card.height * card.thickness),
   };
   const standMass = (part: SupportPart): Mass => sideMass(part) ?? { z: 0, y: 0, grams: 0 };
-  const evaluate = (zRear: number) => combineMasses([cardMass, standMass(makePart(zRear))]);
+  const evaluate = (zRear: number) => combineMasses([cardMass, standMass(makePart(zRear)), standMass(restPart)]);
 
   const zRearMin = rearTop[0] - p.rearWall;
   let zRear: number;
@@ -219,13 +241,15 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
 
   return {
     kind: 'tavolo',
-    parts: [part],
+    parts: [part, restPart],
     cardEnvelope: tiltedCardEnvelope(card, slotFloorCenter, theta),
     metrics: {
       slotWidth: slot,
       slotLengthAlongCard: p.gripDepth,
       frontLipLength,
       baseHeight,
+      restHeight: restH,
+      restWidth,
       baseDepth,
       standWidth,
       extraRearUsed: zRearMin - zRear,

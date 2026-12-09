@@ -178,22 +178,66 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
     warnings.push(`Il fondo sotto le incisioni è spesso ${(base - depth).toFixed(2)} mm, meno di ${MIN_FLOOR} mm: la base può risultare fragile.`);
   }
 
+  // Asole nel retro: devono stare dentro il contorno (con la parete minima) e non incontrare le incisioni.
+  let back: { lipRegions: Region[]; channelRegions: Region[]; lipThickness: number; channelDepth: number } | undefined;
+  if (model.backPockets) {
+    const bp = model.backPockets;
+    try {
+      const lipRegions = bp.lip.flatMap((poly) => resolveFill([poly], 'nonzero'));
+      const channelRegions = bp.channel.flatMap((poly) => resolveFill([poly], 'nonzero'));
+      const guardSet = { rings: bp.guard.flatMap((poly) => resolveFill([poly], 'nonzero').flatMap(regionProfile)) };
+      const chSet = { rings: channelRegions.flatMap(regionProfile) };
+      const outside = regionsArea(resolveRegions([outlineSet, guardSet], (f) => !f[0]! && f[1]!));
+      const depthTotal = bp.lipThickness + bp.channelDepth;
+      if (base < depthTotal + 0.8) {
+        blocking.push(`Le asole per il fissaggio a parete richiedono una base di almeno ${(depthTotal + 0.8).toFixed(1)} mm: la base è ${base} mm.`);
+      } else if (outside > AREA_TOLERANCE) {
+        blocking.push(`Le asole per il fissaggio a parete escono dal contorno della card o restano a meno della parete minima dal bordo (${outside.toFixed(2)} mm²): la forma non le contiene, usa una card più larga o un'altra forma.`);
+      } else {
+        const hit = engraved.filter((p) => intersectionArea(chSet, setOf(p)) > AREA_TOLERANCE);
+        if (hit.length > 0 && base - depth < depthTotal + 0.6) {
+          blocking.push(`Le asole per il fissaggio a parete incontrano l'incisione "${hit[0]!.name}": il fondo restante sarebbe sotto 0,6 mm. Sposta l'incisione o aumenta la base.`);
+        } else {
+          back = { lipRegions, channelRegions, lipThickness: bp.lipThickness, channelDepth: bp.channelDepth };
+        }
+      }
+    } catch (e) {
+      return { ok: false, errors: [explain('Asole per il fissaggio a parete non convertibili', e)] };
+    }
+  }
+
   const parts: CardSolidPart[] = [];
   try {
-    // Base: una sola shell chiusa, con le tasche delle incisioni e dei filo.
+    // Base: una sola shell chiusa, con le tasche delle incisioni e dei filo e, se presenti, le asole nel retro.
     let baseMesh: Mesh;
-    if (engraved.length === 0) {
+    if (engraved.length === 0 && !back) {
       baseMesh = extrudeProfile(regionProfile(outline), base);
     } else {
       const sets = [outlineSet, ...engraved.map(setOf)];
-      const pocket = resolveRegions(sets, (f) => f[0]! && f.slice(1).some(Boolean));
-      const top = resolveRegions(sets, (f) => f[0]! && !f.slice(1).some(Boolean));
+      const pocket = engraved.length === 0 ? [] : resolveRegions(sets, (f) => f[0]! && f.slice(1).some(Boolean));
+      const top = engraved.length === 0 ? [outline] : resolveRegions(sets, (f) => f[0]! && !f.slice(1).some(Boolean));
       const pieces: Mesh[] = [
-        capAt(regionProfile(outline), 0, 'giu'),
         wallsOf(regionProfile(outline), 0, base, 'sinistra'),
         ...top.map((r) => capAt(regionProfile(r), base, 'su')),
         ...pocket.flatMap((r) => [wallsOf(regionProfile(r), base - depth, base, 'destra'), capAt(regionProfile(r), base - depth, 'su')]),
       ];
+      if (back) {
+        // Fondo con le aperture a goccia, ripiano di ritenuta, pareti dei canali e loro soffitto.
+        const lipSet = { rings: back.lipRegions.flatMap(regionProfile) };
+        const chSet = { rings: back.channelRegions.flatMap(regionProfile) };
+        const bottom = resolveRegions([outlineSet, lipSet], (f) => f[0]! && !f[1]!);
+        const ledge = resolveRegions([chSet, lipSet], (f) => f[0]! && !f[1]!);
+        const t1 = back.lipThickness;
+        const t2 = t1 + back.channelDepth;
+        pieces.push(
+          ...bottom.map((r) => capAt(regionProfile(r), 0, 'giu')),
+          ...back.lipRegions.flatMap((r) => [wallsOf(regionProfile(r), 0, t1, 'destra')]),
+          ...ledge.map((r) => capAt(regionProfile(r), t1, 'su')),
+          ...back.channelRegions.flatMap((r) => [wallsOf(regionProfile(r), t1, t2, 'destra'), capAt(regionProfile(r), t2, 'giu')]),
+        );
+      } else {
+        pieces.push(capAt(regionProfile(outline), 0, 'giu'));
+      }
       baseMesh = weldVertices(mergeMeshes(pieces));
     }
     const baseWelded = weldVertices(baseMesh);

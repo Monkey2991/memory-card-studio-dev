@@ -82,8 +82,9 @@ test('in-uso: altezza di stampa = altezza Y del supporto, profondità Y di stamp
   const ct = buildSupportComponents(table, { color: COLOR });
   const parts = table.parts[0]!;
   near(ct.size[0], parts.extrude);
-  const ys = parts.profile[0]!.map((p) => p[1]);
-  const zs = parts.profile[0]!.map((p) => p[0]);
+  // La dimensione comprende anche lo schienale: Y e Z sono l'unione dei profili di tutte le parti.
+  const ys = table.parts.flatMap((x) => x.profile[0]!.map((p) => p[1]));
+  const zs = table.parts.flatMap((x) => x.profile[0]!.map((p) => p[0]));
   near(ct.size[2], Math.max(...ys) - Math.min(...ys), 1e-5);
   near(ct.size[1], Math.max(...zs) - Math.min(...zs), 1e-5);
 });
@@ -117,8 +118,8 @@ test('il volume totale delle parti non dipende dall\'orientamento ed è la somma
   }
 });
 
-test('relazione tra le parti: tavolo singola, parete a contatto, cavalletto sovrapposte', () => {
-  assert.equal(buildSupportComponents(buildTableStand(card()), { color: COLOR }).relation, 'singola');
+test('relazione tra le parti: tavolo e cavalletto sovrapposte, parete (vecchio modulo) a contatto', () => {
+  assert.equal(buildSupportComponents(buildTableStand(card()), { color: COLOR }).relation, 'sovrapposte');
   const wall = buildSupportComponents(buildWallMount(card()), { color: COLOR });
   assert.equal(wall.relation, 'a-contatto');
   assert.ok(wall.warnings.some((w) => w.includes('impilate')));

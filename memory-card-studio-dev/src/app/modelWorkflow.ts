@@ -10,10 +10,12 @@ import type { Design } from '../domain/types.ts';
 import { buildCardSolid, type CardSolid } from '../geometry/cardMesh.ts';
 import { buildModel } from '../geometry/model.ts';
 import { checkSupportFit, type FitReport } from '../geometry/supports/assembly.ts';
+import { SupportError } from '../geometry/supports/common.ts';
+import { type WallSlotPockets, buildWallSlot } from '../geometry/supports/wallSlot.ts';
 import { BED_SIZE, type CardDims, type SupportKind, cardDimsFromDesign } from '../geometry/supports/common.ts';
 import type { PrintOrientation } from '../geometry/supports/components.ts';
 import type { TextPathProvider } from '../geometry/textToPath.ts';
-import { type ExportCheck, type ExportReadiness, type ParamValue, type SupportOutcome, planSupport } from './supportWorkflow.ts';
+import { type ExportCheck, type ExportReadiness, type ParamValue, type SupportOutcome, checkSupportParams, planSupport } from './supportWorkflow.ts';
 
 export interface SupportChoice {
   kind: SupportKind;
@@ -39,6 +41,8 @@ export type ModelOutcome =
       /** Dimensioni con cui sono stati costruiti i supporti (spessore massimo effettivo della card). */
       cardDims: CardDims;
       supports: PlannedSupport[];
+      /** Misure dell'asola da parete scavata nella card (se scelta). */
+      wallSlot?: WallSlotPockets['metrics'];
       readiness: ExportReadiness;
       warnings: string[];
     }
@@ -82,8 +86,22 @@ const summarize = (checks: ExportCheck[]): ExportReadiness => {
 export function planModel(req: ModelRequest): ModelOutcome {
   let solidOutcome: ReturnType<typeof buildCardSolid>;
   let dims: CardDims;
+  let slot: WallSlotPockets | undefined;
+  const slotChoice = (req.supports ?? []).find((c) => c.kind === 'parete');
+  if (slotChoice) {
+    const bad = checkSupportParams('parete', slotChoice.params ?? {});
+    if (bad.length > 0) return { ok: false, errors: bad.map((m) => `Supporto parete: ${m}`) };
+    try {
+      const c = req.design.card;
+      slot = buildWallSlot({ width: c.width, height: c.height, baseThickness: c.baseThickness }, slotChoice.params as never);
+    } catch (e) {
+      if (e instanceof SupportError) return { ok: false, errors: e.message.split('\n').map((m) => `Supporto parete: ${m}`) };
+      throw e;
+    }
+  }
   try {
     const model = buildModel(req.design, req.name, req.textPath);
+    if (slot) model.backPockets = { lip: slot.lip, channel: slot.channel, guard: slot.guard, lipThickness: slot.lipThickness, channelDepth: slot.channelDepth };
     solidOutcome = buildCardSolid(model);
     dims = cardDimsFromDesign(req.design);
   } catch (e) {
@@ -102,6 +120,7 @@ export function planModel(req: ModelRequest): ModelOutcome {
   const errors: string[] = [];
   const supports: PlannedSupport[] = [];
   for (const choice of req.supports ?? []) {
+    if (choice.kind === 'parete') continue; // scavato nella card, nessun pezzo separato
     const plan = planSupport({ kind: choice.kind, card: cardDims, params: choice.params, color: choice.color, orientation: choice.orientation });
     if (!plan.ok) {
       errors.push(...plan.errors.map((e) => `Supporto ${choice.kind}: ${e}`));
@@ -114,6 +133,15 @@ export function planModel(req: ModelRequest): ModelOutcome {
   if (errors.length > 0) return { ok: false, errors };
 
   const checks: ExportCheck[] = [...checkCardExport(solid)];
+  if (slot) {
+    const m = slot.metrics;
+    checks.push({
+      id: 'parete-asole',
+      label: 'parete: asole nel retro della card',
+      status: 'ok',
+      detail: `Due asole a goccia nel retro: apertura testa ${m.headOpening.toFixed(1)} mm, fessura ${m.slotWidth.toFixed(1)} × ${m.slotLength} mm, interasse ${m.spacing.toFixed(1)} mm, profondità ${m.totalDepth.toFixed(1)} mm su ${solid.baseThickness} mm di base. Nessun supporto posteriore. Il soffitto del canale (${m.headOpening.toFixed(1)} mm) è un ponte da stampare con la card a faccia in su: controlla nello slicer. La tenuta di muro e vite non è valutata.`,
+    });
+  }
   for (const s of supports) {
     checks.push(...s.readiness.checks.map((c) => ({ ...c, id: `${s.kind}-${c.id}`, label: `${s.kind}: ${c.label}` })));
     checks.push({
@@ -125,5 +153,5 @@ export function planModel(req: ModelRequest): ModelOutcome {
     for (const w of s.fit.warnings) warnings.push(`${s.kind}: ${w}`);
     for (const w of s.warnings) warnings.push(`${s.kind}: ${w}`);
   }
-  return { ok: true, solid, cardDims, supports, readiness: summarize(checks), warnings };
+  return { ok: true, solid, cardDims, supports, ...(slot ? { wallSlot: slot.metrics } : {}), readiness: summarize(checks), warnings };
 }

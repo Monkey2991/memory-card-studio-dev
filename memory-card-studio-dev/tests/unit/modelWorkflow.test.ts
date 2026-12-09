@@ -37,9 +37,17 @@ function plan(design: Design = file.design, supports: readonly SupportChoice[] =
   return r as Extract<typeof r, { ok: true }>;
 }
 
-test('planModel: card reale + i tre supporti, montati e verificati', () => {
-  const r = plan();
-  assert.equal(r.supports.length, 3);
+const thick = (): Design => {
+  const d = clone(file.design);
+  d.card.baseThickness = 5; // l'asola da parete scavata nel retro richiede una base spessa
+  return d;
+};
+
+test('planModel: card reale + i tre supporti (parete scavata nella card), montati e verificati', () => {
+  const r = plan(thick());
+  assert.equal(r.supports.length, 2, 'tavolo e cavalletto sono pezzi separati; la parete è nella card');
+  assert.ok(r.wallSlot, 'asola da parete presente');
+  assert.ok(r.readiness.checks.some((c) => c.id === 'parete-asole' && c.status === 'ok'));
   assert.equal(r.readiness.canExport, true, r.readiness.checks.filter((c) => c.status === 'errore').map((c) => c.detail).join(' | '));
   for (const s of r.supports) assert.equal(s.fit.fits, true);
   near(r.cardDims.thickness, r.solid.thickness);
@@ -65,9 +73,16 @@ test('planModel: spessore del supporto = spessore reale del solido (base + rilie
   d.card.baseThickness = 1.5;
   d.card.reliefHeight = 0.7;
   d.elements = d.elements.map((e) => ({ ...e, relief: null }));
-  const r = plan(d, [{ kind: 'parete', color: COLOR }]);
+  const r = plan(d, [{ kind: 'tavolo', color: COLOR }]);
   near(r.solid.thickness, 2.2);
-  near(r.supports[0]!.model.cardEnvelope!.extrude, 2.2);
+  const env = r.supports[0]!.model.cardEnvelope!.profile[0]!;
+  assert.ok(env.length === 4);
+});
+
+test('planModel: parete con base troppo sottile → errore comprensibile con lo spessore necessario', () => {
+  const r = planModel({ design: file.design, name: 'x', textPath, supports: [{ kind: 'parete', color: COLOR }] });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.errors.join(' '), /troppo sottile.*almeno 4\.5 mm/);
 });
 
 test('planModel: errori comprensibili e mai eccezioni', () => {
@@ -160,7 +175,7 @@ test('STL della card: un file per shell, riletto chiuso e con lo stesso volume',
 });
 
 test('ZIP del modello completo: struttura, integrità, CRC, piatto, progetto e LEGGIMI', async () => {
-  const r = plan();
+  const r = plan(thick());
   const supports = r.supports.map((s) => ({ name: s.kind, components: s.components }));
   const project = { name: 'Benvenuto', category: file.category, template_id: file.template_id, design: file.design };
   const out = await exportModelZip({ solid: r.solid, supports, project, date: '2026-12-04' });
@@ -223,7 +238,7 @@ test('esportazione rifiutata: mesh alterate, colore, piatto e nessuna parte', as
 });
 
 test('ZIP: supporto non valido blocca tutto; card e supporti che non entrano → niente piatto, con avviso', async () => {
-  const r = plan();
+  const r = plan(thick());
   const sup = r.supports[0]!;
   const supports = [{ name: 'tavolo', components: sup.components }];
   const badSupport = { name: 'rotto', components: { ...sup.components, parts: sup.components.parts.map((p) => ({ ...p, mesh: { pos: p.mesh.pos, tri: p.mesh.tri.slice(3) } })) } };

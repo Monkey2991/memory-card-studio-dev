@@ -20,7 +20,7 @@ import {
 } from '../geometry/supports/common.ts';
 import { EASEL_DEFAULTS, buildEasel, validateEasel } from '../geometry/supports/easelStand.ts';
 import { TABLE_STAND_DEFAULTS, buildTableStand, validateTableStand } from '../geometry/supports/tableStand.ts';
-import { WALL_MOUNT_DEFAULTS, buildWallMount, validateWallMount } from '../geometry/supports/wallMount.ts';
+import { WALL_SLOT_DEFAULTS } from '../geometry/supports/wallSlot.ts';
 import {
   type PrintOrientation,
   type SupportComponents,
@@ -65,46 +65,41 @@ export const SUPPORT_PARAMS: Readonly<Record<SupportKind, readonly ParamSpec[]>>
     extraRear: ['Sporgenza posteriore', 'mm'],
     stabilityMargin: ['Margine di stabilità', 'mm'],
     width: ['Larghezza del supporto', 'mm'],
+    restHeight: ['Altezza dello schienale', 'mm'],
+    restWall: ['Spessore dello schienale', 'mm'],
+    restWidth: ['Larghezza dello schienale', 'mm'],
   }),
-  parete: labelsOf(WALL_MOUNT_DEFAULTS, {
-    clearance: ['Gioco per lato', 'mm'],
-    minWall: ['Parete minima', 'mm'],
+  parete: labelsOf(WALL_SLOT_DEFAULTS, {
     screwHeadDiameter: ['Diametro testa vite', 'mm'],
     screwShankDiameter: ['Diametro gambo vite', 'mm'],
     screwHeadHeight: ['Altezza testa vite', 'mm'],
-    rearThickness: ['Spessore strato posteriore', 'mm'],
-    frameWall: ['Spessore del telaio', 'mm'],
-    lip: ['Sovrapposizione dei labbri', 'mm'],
-    lipThickness: ['Spessore dei labbri', 'mm'],
+    clearance: ['Gioco per lato', 'mm'],
+    lipThickness: ['Spessore strato di ritenuta', 'mm'],
+    floor: ['Fondo pieno verso il fronte', 'mm'],
     slotLength: ['Lunghezza della fessura', 'mm'],
     screwSpacing: ['Distanza tra le viti', 'mm'],
     topMargin: ['Distanza dal bordo superiore', 'mm'],
+    minWall: ['Parete minima dal bordo', 'mm'],
   }),
-  cavalletto: labelsOf(
-    EASEL_DEFAULTS,
-    {
-      tiltDeg: ['Inclinazione dalla verticale', '°'],
-      clearance: ['Gioco per lato', 'mm'],
-      minWall: ['Parete minima', 'mm'],
-      attachment: ['Tipo di aggancio', ''],
-      clipWall: ['Spessore pareti della pinza', 'mm'],
-      clipGrip: ['Presa della pinza', 'mm'],
-      width: ['Larghezza', 'mm'],
-      strutWidth: ['Spessore del puntone', 'mm'],
-      strutAngleDeg: ['Angolo del puntone', '°'],
-      footLength: ['Lunghezza del piedino', 'mm'],
-      footHeight: ['Altezza del piedino', 'mm'],
-      stabilityMargin: ['Margine di stabilità', 'mm'],
-    },
-    { attachment: ['clip-superiore'] },
-  ),
+  cavalletto: labelsOf(EASEL_DEFAULTS, {
+    tiltDeg: ['Inclinazione dalla verticale', '°'],
+    clearance: ['Gioco per lato', 'mm'],
+    minWall: ['Parete minima', 'mm'],
+    width: ['Larghezza', 'mm'],
+    restHeight: ['Altezza dello schienale', 'mm'],
+    restWall: ['Spessore dello schienale', 'mm'],
+    floorThickness: ['Spessore del piedistallo', 'mm'],
+    lipHeight: ['Altezza del ritegno anteriore', 'mm'],
+    lipWall: ['Spessore del ritegno', 'mm'],
+    stabilityMargin: ['Margine di stabilità', 'mm'],
+  }),
 };
 
 /** Parti che devono esistere in ogni supporto (identificativi dei moduli geometrici). */
 export const EXPECTED_PART_IDS: Readonly<Record<SupportKind, readonly string[]>> = {
-  tavolo: ['base'],
-  parete: ['piastra-posteriore', 'piastra-incavo', 'telaio', 'labbri'],
-  cavalletto: ['pinza', 'puntone', 'piedino'],
+  tavolo: ['base', 'schienale'],
+  parete: [],
+  cavalletto: ['piedistallo', 'schienale', 'ritegno'],
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -202,9 +197,12 @@ export type SupportOutcome =
   | { ok: true; model: SupportModel; components: SupportComponents; readiness: ExportReadiness; warnings: string[] }
   | { ok: false; errors: string[] };
 
-const VALIDATORS = { tavolo: validateTableStand, parete: validateWallMount, cavalletto: validateEasel } as const;
-const BUILDERS = { tavolo: buildTableStand, parete: buildWallMount, cavalletto: buildEasel } as const;
-const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, parete: WALL_MOUNT_DEFAULTS, cavalletto: EASEL_DEFAULTS } as const;
+const VALIDATORS = { tavolo: validateTableStand, cavalletto: validateEasel } as const;
+const BUILDERS = { tavolo: buildTableStand, cavalletto: buildEasel } as const;
+const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, cavalletto: EASEL_DEFAULTS } as const;
+
+/** Errori dei parametri del fissaggio a parete (scavato nella card, quindi senza pezzo separato). */
+export const checkSupportParams = checkParams;
 
 /** Controlla i parametri contro l'elenco noto: chiavi sconosciute o tipi sbagliati sono errori esplicativi. */
 function checkParams(kind: SupportKind, params: Readonly<Record<string, ParamValue>>): string[] {
@@ -244,15 +242,16 @@ function explain(e: unknown): string {
 
 /** Valida, costruisce e controlla un supporto. Non lancia eccezioni. */
 export function planSupport(req: SupportRequest): SupportOutcome {
+  if (req.kind === 'parete') return { ok: false, errors: ['Il fissaggio a parete è scavato nella card e non è un pezzo separato: si costruisce insieme alla card (planModel).'] };
   const params = req.params ?? {};
   const paramErrors = checkParams(req.kind, params);
   if (paramErrors.length > 0) return { ok: false, errors: paramErrors };
-  const merged = { ...DEFAULTS[req.kind], ...params } as never;
+  const merged = { ...DEFAULTS[req.kind as 'tavolo' | 'cavalletto'], ...params } as never;
   // Problemi di scheda e parametri, tutti insieme e con le parole dei moduli geometrici.
-  const issues = (VALIDATORS[req.kind] as (c: CardDims, p: never) => string[])(req.card, merged);
+  const issues = (VALIDATORS[req.kind as 'tavolo' | 'cavalletto'] as (c: CardDims, p: never) => string[])(req.card, merged);
   if (issues.length > 0) return { ok: false, errors: issues };
   try {
-    const model = (BUILDERS[req.kind] as (c: CardDims, p?: Record<string, ParamValue>) => SupportModel)(req.card, { ...params });
+    const model = (BUILDERS[req.kind as 'tavolo' | 'cavalletto'] as (c: CardDims, p?: Record<string, ParamValue>) => SupportModel)(req.card, { ...params });
     const components = buildSupportComponents(model, { color: req.color, orientation: req.orientation });
     const readiness = checkExport(components);
     return { ok: true, model, components, readiness, warnings: components.warnings };

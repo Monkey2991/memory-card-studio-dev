@@ -72,7 +72,7 @@ export function ViewerPane({ ev, busy, mode, useSupport }: { ev: Evaluation | nu
     else n.add(g);
     return n;
   });
-  const enabled = ev?.enabledKinds ?? [];
+  const enabled = (ev?.enabledKinds ?? []).filter((k) => !!ev?.uso[k]);
   const hasUso = enabled.length > 0;
   const emptyMsg = mode === 'uso' && !ev?.uso[useSupport] ? 'Abilita un supporto per vederlo montato.' : mode === 'piatto' && ev && !ev.piatto ? 'Il piatto non è disponibile: card e supporti non entrano insieme in 256 × 256 mm.' : '';
   const roles = new Set(scene?.items.map(groupOf) ?? []);

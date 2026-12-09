@@ -1,4 +1,5 @@
 import type { Design, DesignElement, FillRule, Mode } from '../domain/types.ts';
+import type { Polygon } from './flatten.ts';
 import { edgeParts, cardOutlinePath } from './cardPaths.ts';
 import {
   type Matrix,
@@ -41,6 +42,8 @@ export interface CardModel {
    * font non caricato): chi costruisce il solido deve rifiutarlo, non produrre una card diversa da quella scritta.
    */
   problems?: string[];
+  /** Asole a goccia scavate nel retro della scheda (fissaggio a parete). */
+  backPockets?: { lip: Polygon[]; channel: Polygon[]; guard: Polygon[]; lipThickness: number; channelDepth: number };
 }
 
 /** Matrice che porta l'origine locale dell'elemento al suo centro, con rotazione. */

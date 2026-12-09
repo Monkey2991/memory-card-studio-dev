@@ -141,10 +141,10 @@ test('interferenza reale: una parte che entra nella busta della card viene rilev
   assert.ok(fit.errors.some((e) => e.includes('Intruso') && e.includes('200.00')));
 });
 
-test('sovrapposizioni tra le parti del supporto: cavalletto sì (previste), tavolo e parete no', () => {
+test('sovrapposizioni tra le parti del supporto: cavalletto e tavolo sì (previste), parete (vecchio modulo) no', () => {
   const card = { width: 85, height: 55, thickness: 3 };
   assert.equal(checkSupportFit(cardSolid(85, 55, 2, 1), card, buildEasel(card)).partOverlaps.length >= 1, true);
-  assert.deepEqual(checkSupportFit(cardSolid(85, 55, 2, 1), card, buildTableStand(card)).partOverlaps, []);
+  assert.equal(checkSupportFit(cardSolid(85, 55, 2, 1), card, buildTableStand(card)).partOverlaps.length >= 1, true);
   assert.deepEqual(checkSupportFit(cardSolid(85, 55, 2, 1), card, buildWallMount(card)).partOverlaps, []);
   const f = checkSupportFit(cardSolid(85, 55, 2, 1), card, buildEasel(card));
   assert.ok(f.warnings.some((w) => w.includes('si compenetrano')));

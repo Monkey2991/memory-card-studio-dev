@@ -6,15 +6,17 @@ import { exportSupportZip } from '../../src/export/supportExport.ts';
 import { validateMesh } from '../../src/geometry/meshTools.ts';
 import { EASEL_DEFAULTS } from '../../src/geometry/supports/easelStand.ts';
 import { TABLE_STAND_DEFAULTS } from '../../src/geometry/supports/tableStand.ts';
-import { WALL_MOUNT_DEFAULTS } from '../../src/geometry/supports/wallMount.ts';
+import { WALL_SLOT_DEFAULTS } from '../../src/geometry/supports/wallSlot.ts';
 
 const COLOR = '#aa3322';
 const card = { width: 85, height: 55, thickness: 3 };
 const KINDS = ['tavolo', 'parete', 'cavalletto'] as const;
+// Il fissaggio a parete è scavato nella card (nessun pezzo separato): i pezzi stampabili sono questi.
+const PIECES = ['tavolo', 'cavalletto'] as const;
 const req = (kind: SupportRequest['kind'], extra: Partial<SupportRequest> = {}): SupportRequest => ({ kind, card, color: COLOR, ...extra });
 
 test('SUPPORT_PARAMS: un campo per ogni parametro dei moduli, con i valori iniziali dei moduli', () => {
-  const defaults = { tavolo: TABLE_STAND_DEFAULTS, parete: WALL_MOUNT_DEFAULTS, cavalletto: EASEL_DEFAULTS };
+  const defaults = { tavolo: TABLE_STAND_DEFAULTS, parete: WALL_SLOT_DEFAULTS, cavalletto: EASEL_DEFAULTS };
   for (const k of KINDS) {
     assert.deepEqual(SUPPORT_PARAMS[k].map((p) => p.key), Object.keys(defaults[k]));
     for (const p of SUPPORT_PARAMS[k]) {
@@ -25,8 +27,15 @@ test('SUPPORT_PARAMS: un campo per ogni parametro dei moduli, con i valori inizi
   }
 });
 
-test('planSupport con i valori iniziali: i tre supporti si generano e superano le verifiche geometriche', () => {
-  for (const k of KINDS) {
+test('planSupport: il fissaggio a parete non è un pezzo separato (si scava nella card)', () => {
+  const r = planSupport(req('parete'));
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.errors.join(' '), /scavato nella card/);
+  assert.deepEqual(EXPECTED_PART_IDS.parete, []);
+});
+
+test('planSupport con i valori iniziali: tavolo e cavalletto si generano e superano le verifiche geometriche', () => {
+  for (const k of PIECES) {
     const r = planSupport(req(k));
     assert.equal(r.ok, true, k);
     if (!r.ok) continue;
@@ -38,15 +47,12 @@ test('planSupport con i valori iniziali: i tre supporti si generano e superano l
   }
 });
 
-test('planSupport: avviso di unione per parete (contatto) e cavalletto (sovrapposte), nessuno per il tavolo', () => {
-  const unione = (k: (typeof KINDS)[number]) => {
+test('planSupport: avviso di unione (parti sovrapposte) per tavolo e cavalletto', () => {
+  for (const k of PIECES) {
     const r = planSupport(req(k));
     assert.ok(r.ok);
-    return r.ok ? r.readiness.checks.find((c) => c.id === 'unione')! : undefined;
-  };
-  assert.equal(unione('tavolo')!.status, 'ok');
-  assert.equal(unione('parete')!.status, 'avviso');
-  assert.ok(unione('cavalletto')!.detail.includes('sovrappongono'));
+    if (r.ok) assert.ok(r.readiness.checks.find((c) => c.id === 'unione')!.detail.includes('sovrappongono'), k);
+  }
 });
 
 test('planSupport: parametri modificati vengono applicati', () => {
@@ -54,22 +60,22 @@ test('planSupport: parametri modificati vengono applicati', () => {
   const b = planSupport(req('tavolo', { params: { tiltDeg: 30 } }));
   assert.ok(a.ok && b.ok);
   if (a.ok && b.ok) assert.notDeepEqual(a.components.size, b.components.size);
-  const c = planSupport(req('parete', { params: { screwSpacing: 'auto', screwHeadDiameter: 8 } }));
-  assert.ok(c.ok);
+  const c = planSupport(req('cavalletto', { params: { lipHeight: 5 } }));
+  assert.ok(c.ok && c.model.metrics.lipHeight === 5);
 });
 
 test('planSupport: errori spiegati, mai eccezioni (scheda, parametri, tipi, chiavi sconosciute)', () => {
   const bad: [string, SupportRequest][] = [
     ['scheda troppo piccola', req('tavolo', { card: { width: 5, height: 5, thickness: 3 } })],
-    ['scheda troppo spessa', req('parete', { card: { ...card, thickness: 50 } })],
+    ['scheda troppo spessa', req('tavolo', { card: { ...card, thickness: 50 } })],
     ['scheda con NaN', req('cavalletto', { card: { ...card, width: NaN } })],
     ['gioco fuori limite', req('tavolo', { params: { clearance: 5 } })],
     ['inclinazione fuori limite', req('cavalletto', { params: { tiltDeg: 80 } })],
     ['parametro sconosciuto', req('tavolo', { params: { inventato: 1 } })],
     ['auto non ammesso', req('tavolo', { params: { tiltDeg: 'auto' } })],
-    ['testo al posto del numero', req('parete', { params: { lip: 'molto' } })],
-    ['aggancio non ammesso', req('cavalletto', { params: { attachment: 'ventosa' } })],
-    ['gambo più largo della testa', req('parete', { params: { screwShankDiameter: 9, screwHeadDiameter: 5 } })],
+    ['testo al posto del numero', req('cavalletto', { params: { lipHeight: 'molto' } })],
+    ['parametro del vecchio cavalletto', req('cavalletto', { params: { attachment: 'ventosa' } })],
+    ['schienale sotto la parete minima', req('cavalletto', { params: { restWall: 0.5 } })],
   ];
   for (const [label, r] of bad) {
     let out: ReturnType<typeof planSupport> | undefined;
@@ -103,7 +109,7 @@ test('planSupport: le avvertenze sulle forme non rettangolari arrivano all\'uten
 });
 
 test('checkExport: ogni difetto blocca (parte mancante, mesh aperta, volume negativo, fuori piatto)', () => {
-  const r = planSupport(req('parete'));
+  const r = planSupport(req('cavalletto'));
   assert.ok(r.ok);
   if (!r.ok) return;
   const c = r.components;
@@ -123,25 +129,25 @@ test('checkExport: ogni difetto blocca (parte mancante, mesh aperta, volume nega
 });
 
 test('integrazione: richiesta → piano → ZIP; i file riletti corrispondono ai controlli', async () => {
-  const supports = KINDS.map((k) => {
+  const supports = PIECES.map((k) => {
     const r = planSupport(req(k));
     assert.ok(r.ok);
     return { name: k, components: (r as Extract<typeof r, { ok: true }>).components };
   });
   const out = await exportSupportZip(supports, { date: '2026-12-03' });
-  assert.equal(out.files.filter((f) => f.endsWith('.3mf')).length, 4, '3 per supporto + piatto');
-  assert.equal(out.files.filter((f) => f.endsWith('.stl')).length, 8);
+  assert.equal(out.files.filter((f) => f.endsWith('.3mf')).length, 3, '1 per supporto + piatto');
+  assert.equal(out.files.filter((f) => f.endsWith('.stl')).length, 5, 'tavolo 2 parti + cavalletto 3 parti');
 });
 
 test('scena di anteprima: card e tre supporti sul piatto, dentro il piatto, senza sovrapposizioni, mesh valide', () => {
-  const supports = KINDS.map((k) => {
+  const supports = PIECES.map((k) => {
     const r = planSupport(req(k));
     return { name: k, components: (r as Extract<typeof r, { ok: true }>).components };
   });
   const scene = buildBedScene({ card: { name: 'Card', dims: card, color: '#ffffff' }, supports });
   assert.equal(scene.fits, true);
   assert.equal(scene.items.filter((i) => i.kind === 'card').length, 1);
-  assert.equal(scene.items.filter((i) => i.kind === 'supporto').length, 8);
+  assert.equal(scene.items.filter((i) => i.kind === 'supporto').length, 5);
   for (const it of scene.items) {
     const r = validateMesh(it.mesh);
     assert.ok(r.watertight && r.volume > 0, it.id);
@@ -170,7 +176,7 @@ test('scena: forma non rettangolare (cuore), raggio mancante segnalato; supporti
   assert.ok(heart.warnings.some((w) => w.includes('Raggio degli angoli')));
   const v = validateMesh(heart.items[0]!.mesh);
   assert.ok(v.watertight && v.volume > 0);
-  const r = planSupport(req('parete'));
+  const r = planSupport(req('tavolo'));
   assert.ok(r.ok);
   if (!r.ok) return;
   const big = { name: 'g', components: { ...r.components, size: [250, 250, 10] as [number, number, number] } };

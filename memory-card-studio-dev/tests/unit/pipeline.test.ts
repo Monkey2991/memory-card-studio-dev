@@ -12,7 +12,7 @@ const textPath = realTextPath();
 const withAll = () => {
   let d = docFromTemplate('nascita-benvenuto')!;
   for (const k of ['tavolo', 'parete', 'cavalletto'] as const) d = setSupport(d, k, { enabled: true, color: k === 'tavolo' ? '#334455' : '#445566' });
-  return d;
+  return setCard(d, { baseThickness: 5 }); // l'asola da parete nel retro richiede una base spessa
 };
 const allFinite = (a: ArrayLike<number>) => Array.from(a).every(Number.isFinite);
 
@@ -30,7 +30,9 @@ test('pipeline: i tre supporti producono vista in uso e piatto con la card e i s
   const ev = evaluate(withAll(), textPath);
   assert.ok(ev.ok && ev.canExport, ev.errors.join('; ') + ev.summary);
   assert.deepEqual(ev.enabledKinds, ['tavolo', 'parete', 'cavalletto']);
-  for (const k of ev.enabledKinds) {
+  assert.equal(ev.uso.parete, undefined, 'la parete è scavata nella card: nessun pezzo da montare');
+  assert.ok(ev.plan.ok && ev.plan.wallSlot);
+  for (const k of ev.enabledKinds.filter((x) => x !== 'parete')) {
     const s = ev.uso[k];
     assert.ok(s, k);
     assert.ok(s.items.some((i) => i.group === 'card') && s.items.some((i) => i.group === 'supporto'), k);
@@ -47,7 +49,7 @@ test('pipeline: i tre supporti producono vista in uso e piatto con la card e i s
 test('pipeline: la vista in uso non deforma la card (stessi volumi della card piatta)', () => {
   const ev = evaluate(withAll(), textPath);
   const flat = ev.card!.items.map((i) => validateMesh(i.mesh).volume);
-  for (const k of ev.enabledKinds) {
+  for (const k of ev.enabledKinds.filter((x) => x !== 'parete')) {
     const placed = ev.uso[k]!.items.filter((i) => i.group === 'card').map((i) => validateMesh(i.mesh).volume);
     placed.forEach((v, i) => assert.ok(Math.abs(v - flat[i]!) < 1e-3 * Math.max(1, flat[i]!), `${k} parte ${i}: ${v} vs ${flat[i]}`));
   }

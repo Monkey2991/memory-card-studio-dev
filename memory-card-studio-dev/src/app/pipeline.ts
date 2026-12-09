@@ -113,7 +113,7 @@ export function evaluate(doc: Doc, textPath: TextPathProvider): Evaluation {
     if (choices.length > 0) plan = planModel({ ...request, supports: [] });
   }
   const failedWithSupports = errors.length > 0;
-  const enabledKinds = plan.ok ? plan.supports.map((s) => s.kind) : [];
+  const enabledKinds = plan.ok ? SUPPORT_KINDS.filter((k) => (k === 'parete' ? !!plan.wallSlot : plan.supports.some((s) => s.kind === k))) : [];
 
   if (!plan.ok) {
     return { ok: false, canExport: false, summary: 'Il modello non può essere costruito.', errors, warnings: [], checks: [], plan, enabledKinds: [], card: null, uso: {}, piatto: null };

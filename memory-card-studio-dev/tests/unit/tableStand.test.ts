@@ -21,10 +21,17 @@ test('valori iniziali approvati: 15°, gioco 0,3 mm, parete minima 1,2 mm', () =
   assert.equal(TABLE_STAND_DEFAULTS.minWall, 1.2);
 });
 
-test('genera una base: un solo profilo semplice, antiorario, sopra il piano, tutto finito', () => {
+test('genera base e schienale: profili semplici, antiorari, sopra il piano, tutto finito', () => {
   const m = buildTableStand(card);
   assert.equal(m.kind, 'tavolo');
-  assert.equal(m.parts.length, 1);
+  assert.deepEqual(m.parts.map((x) => x.id), ['base', 'schienale']);
+  for (const x of m.parts) {
+    assert.equal(x.profile.length, 1);
+    assert.ok(signedArea(x.profile[0]!) > 0, x.id);
+    assert.ok(isSimplePolygon(x.profile[0]!), x.id);
+    assert.ok(profileBounds(x.profile)[1] >= 0, x.id);
+  }
+  assert.ok(m.parts[1]!.extrude < card.width, 'lo schienale è più stretto della scheda: il fronte resta libero');
   const part = m.parts[0]!;
   assert.equal(part.plane, 'laterale');
   assert.equal(part.profile.length, 1);
@@ -89,29 +96,34 @@ test('stabilità ("auto"): il baricentro è davanti al bordo posteriore di almen
   assert.ok(wide > narrow, 'più margine = base più profonda');
 });
 
-test('stabilità: ricalcolo indipendente del baricentro dal profilo restituito', () => {
+test('stabilità: ricalcolo indipendente del baricentro dal profilo restituito (base + schienale + card)', () => {
   const m = buildTableStand(card);
   const s = m.stability!;
-  // massa della base = area × larghezza × densità; card = w×h×t × densità (stesse ipotesi dichiarate)
-  const outline = m.parts[0]!.profile[0]!;
-  let a2 = 0, cx = 0, cy = 0;
-  for (let i = 0; i < outline.length; i++) {
-    const [x0, y0] = outline[i]!;
-    const [x1, y1] = outline[(i + 1) % outline.length]!;
-    const k = x0 * y1 - x1 * y0;
-    a2 += k;
-    cx += (x0 + x1) * k;
-    cy += (y0 + y1) * k;
-  }
-  const area = a2 / 2;
-  const baseCom = [cx / (6 * area), cy / (6 * area)] as const;
-  const baseM = area * card.width;
+  const centroid = (outline: readonly (readonly [number, number])[]) => {
+    let a2 = 0, cx = 0, cy = 0;
+    for (let i = 0; i < outline.length; i++) {
+      const [x0, y0] = outline[i]!;
+      const [x1, y1] = outline[(i + 1) % outline.length]!;
+      const k = x0 * y1 - x1 * y0;
+      a2 += k;
+      cx += (x0 + x1) * k;
+      cy += (y0 + y1) * k;
+    }
+    const area = a2 / 2;
+    return { com: [cx / (6 * area), cy / (6 * area)] as const, area };
+  };
+  const masses = m.parts.map((part) => {
+    const c = centroid(part.profile[0]!);
+    return { com: c.com, m: c.area * part.extrude };
+  });
   const cardM = card.width * card.height * card.thickness;
   const th = toRad(15);
   const slot = card.thickness + 0.6;
   const cardCom = [-(card.height / 2) * Math.sin(th), 3 + (slot / 2) * Math.sin(th) + (card.height / 2) * Math.cos(th)] as const;
-  const comZ = (baseCom[0] * baseM + cardCom[0] * cardM) / (baseM + cardM);
-  const comY = (baseCom[1] * baseM + cardCom[1] * cardM) / (baseM + cardM);
+  const all = [...masses, { com: cardCom, m: cardM }];
+  const tot = all.reduce((x, y) => x + y.m, 0);
+  const comZ = all.reduce((x, y) => x + y.com[0] * y.m, 0) / tot;
+  const comY = all.reduce((x, y) => x + y.com[1] * y.m, 0) / tot;
   near(s.comZ, comZ, 1e-6);
   near(s.comY, comY, 1e-6);
   const [minZ, , maxZ] = profileBounds(m.parts[0]!.profile);
