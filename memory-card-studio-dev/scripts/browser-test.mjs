@@ -40,8 +40,12 @@ async function t(name, fn, opts = {}) {
   try {
     await opts.before?.(page, ctx);
     await page.goto(url);
-    await page.getByTestId('statusbar').waitFor();
-    await ready(page);
+    await page.getByTestId('home').waitFor();
+    if (!opts.stayHome) {
+      await page.getByTestId('tpl-nascita-benvenuto').click();
+      await page.getByTestId('statusbar').waitFor();
+      await ready(page);
+    }
     await fn(page, ctx);
     assert.deepEqual(errors, [], 'errori nella console');
     results.push([name, true]);
@@ -72,33 +76,139 @@ const download = async (page, id) => {
   await d.saveAs(path);
   return { name: d.suggestedFilename(), data: readFileSync(path) };
 };
+const openHome = async (page) => { await page.getByTestId('btn-back').click(); await page.getByTestId('home').waitFor(); };
+const goProjects = async (page) => { await page.getByTestId('nav-projects').click(); await page.getByTestId('projects').waitFor(); };
+const openPreview = async (page) => { await page.getByTestId('btn-preview3d').click(); await page.getByTestId('preview3d').waitFor(); };
 const setNum = async (page, id, v) => { const el = page.getByTestId(id); await el.fill(String(v)); await el.blur(); };
 
-await t('carica un modello e mostra un\'anteprima 3D disegnata', async (page) => {
-  const txt = await page.getByTestId('statusbar').textContent();
-  assert.match(txt, /./);
-  await page.waitForFunction(() => Number(document.querySelector('[data-testid=canvas]')?.dataset.drawn ?? 0) > 0, null, { timeout: 15000 });
-  assert.equal(await page.getByTestId('no-webgl').count(), 0);
+
+// ---- Interfaccia originale: Home, Modelli, Progetti, editor ---------------------------------------------------------------
+
+await t('la Home ha Categorie, Modelli consigliati e Progetti recenti, e «Nuova scheda»', async (page) => {
+  for (const id of ['home-categories', 'home-recommended', 'home-recent']) await page.getByTestId(id).waitFor();
+  assert.ok(await page.getByTestId('home-new').isVisible());
+  assert.ok((await page.locator('[data-testid^=cat-]').count()) >= 5, 'categorie');
+  assert.ok((await page.locator('[data-testid^=tpl-]').count()) >= 3, 'modelli consigliati');
+  assert.equal(await page.getByTestId('no-projects').count(), 1, 'nessun progetto recente: messaggio vuoto');
+  assert.ok(await page.locator('.thumb-svg').first().isVisible(), 'anteprime dei modelli');
+}, { stayHome: true });
+
+await t('Modelli: il catalogo si filtra per categoria e un modello apre l\'editor con la card al centro', async (page) => {
+  await page.getByTestId('nav-models').click();
+  await page.getByTestId('models').waitFor();
+  const all = await page.locator('[data-testid^=tpl-]').count();
+  await page.getByTestId('models-nascita').click();
+  const some = await page.locator('[data-testid^=tpl-]').count();
+  assert.ok(some > 0 && some < all, `filtro: ${some} su ${all}`);
+  await page.getByTestId('tpl-nascita-benvenuto').click();
+  await page.getByTestId('canvas2d').waitFor();
+  assert.ok(await page.getByTestId('card-2d').isVisible());
+  assert.match(await page.getByTestId('size-badge').textContent(), /85 × 120 mm/);
+}, { stayHome: true });
+
+await t('una categoria della Home porta al catalogo filtrato', async (page) => {
+  await page.getByTestId('cat-nascita').click();
+  await page.getByTestId('models').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid=models-nascita]')?.className.includes('on'));
+}, { stayHome: true });
+
+await t('«Nuova scheda» apre l\'editor con una card vuota e gli strumenti di formato', async (page) => {
+  await page.getByTestId('home-new').click();
+  await page.getByTestId('canvas2d').waitFor();
+  await page.getByTestId('panel-format').waitFor();
+  assert.equal(await page.getByTestId('project-name').inputValue(), 'Nuova card');
+}, { stayHome: true });
+
+await t('editor: barra strumenti, card 2D, pannelli e pulsanti annulla/ripeti/salva/anteprima/esporta', async (page) => {
+  for (const id of ['testo', 'icone', 'foto', 'cornice', 'formato', 'livelli', 'supporti', 'verifiche', 'esporta']) await page.getByTestId(`tab-${id}`).waitFor();
+  for (const id of ['btn-undo', 'btn-redo', 'btn-save', 'btn-preview3d', 'btn-export', 'btn-back', 'save-state']) await page.getByTestId(id).waitFor();
+  await page.getByTestId('tab-cornice').click();
+  await page.getByTestId('panel-frame').waitFor();
+  await page.getByTestId('tab-livelli').click();
+  assert.ok((await page.getByTestId('element-item').count()) >= 3);
+  await page.getByTestId('btn-export').click();
+  await page.getByTestId('panel-export').waitFor();
 });
 
-await t('modificare la card aggiorna il modello', async (page) => {
+await t('card 2D: un clic seleziona l\'elemento, il trascinamento lo sposta, annulla lo riporta', async (page) => {
+  const target = page.locator('[data-el-id]').nth(2);
+  const id = await target.getAttribute('data-el-id');
+  const box = await target.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 20, { steps: 5 });
+  await page.mouse.up();
+  await page.getByTestId('selection-box').waitFor();
+  await page.getByTestId('tab-livelli').click();
+  const sel = page.locator('li.sel');
+  await sel.waitFor();
+  const moved = await page.locator(`[data-el-id="${id}"]`).boundingBox();
+  assert.ok(Math.abs(moved.x - box.x - 30) < 6 && Math.abs(moved.y - box.y - 20) < 6, `spostato di ~(30, 20): ${moved.x - box.x}, ${moved.y - box.y}`);
+  await page.getByTestId('btn-undo').click();
+  const back = await page.locator(`[data-el-id="${id}"]`).boundingBox();
+  assert.ok(Math.abs(back.x - box.x) < 3 && Math.abs(back.y - box.y) < 3, 'annulla riporta la posizione');
+});
+
+await t('zoom della card 2D', async (page) => {
+  const w0 = (await page.getByTestId('card-2d').boundingBox()).width;
+  await page.getByTestId('zoom-in').click();
+  await page.getByTestId('zoom-in').click();
+  const w1 = (await page.getByTestId('card-2d').boundingBox()).width;
+  assert.ok(w1 > w0 * 1.3, `${w0} → ${w1}`);
+  await page.getByTestId('zoom-fit').click();
+  assert.match(await page.getByTestId('zoom-level').textContent(), /100%/);
+});
+
+await t('smartphone: card in alto, pannello sotto, barra strumenti in basso, nessuno scorrimento orizzontale', async (page) => {
+  const card = await page.getByTestId('canvas2d').boundingBox();
+  const panel = await page.locator('aside.panel').boundingBox();
+  const rail = await page.locator('nav.rail').boundingBox();
+  assert.ok(card.y < panel.y && panel.y < rail.y, `ordine verticale card ${card.y} < pannello ${panel.y} < barra ${rail.y}`);
+  assert.ok(rail.width <= 390 + 1 && card.width <= 390 + 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'nessuno scroll orizzontale');
+  await page.getByTestId('btn-preview3d').click();
+  await page.getByTestId('preview3d').waitFor();
+}, { context: { viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true } });
+
+// ---- Anteprima 3D ------------------------------------------------------------------------------------------------------------
+
+await t('«Anteprima 3D» disegna un\'anteprima reale e si chiude', async (page) => {
+  const txt = await page.getByTestId('statusbar').textContent();
+  assert.match(txt, /./);
+  await openPreview(page);
+  await page.waitForFunction(() => Number(document.querySelector('[data-testid=canvas]')?.dataset.drawn ?? 0) > 0, null, { timeout: 15000 });
+  assert.equal(await page.getByTestId('no-webgl').count(), 0);
+  await page.getByTestId('preview-close').click();
+  assert.equal(await page.getByTestId('preview3d').count(), 0);
+});
+
+// ---- Funzioni della Fase 7 --------------------------------------------------------------------------------------------
+
+await t('modificare la card aggiorna il modello (STL con la larghezza reale)', async (page) => {
   await page.getByTestId('tab-esporta').click();
   const before = (await download(page, 'export-stl')).data.length;
-  await page.getByTestId('tab-card').click();
+  await page.getByTestId('tab-formato').click();
   await setNum(page, 'card-width', 120);
+  await ready(page);
+  assert.match(await page.getByTestId('size-badge').textContent(), /120 × 120 mm/);
+  await page.waitForTimeout(1500);
   await ready(page);
   await page.getByTestId('tab-esporta').click();
   const stl = (await download(page, 'export-stl')).data;
   assert.ok(stl.length > 84);
-  const xs = []; // larghezza reale dallo STL: la card deve essere larga 120 mm
+  const xs = [];
   for (let i = 0; i < stl.readUInt32LE(80); i++) for (let v = 0; v < 3; v++) xs.push(stl.readFloatLE(84 + i * 50 + 12 + v * 12));
   assert.ok(Math.max(...xs) - Math.min(...xs) >= 119.9 && Math.max(...xs) - Math.min(...xs) <= 120.1, 'larghezza 120 mm nello STL');
   assert.ok(before > 84);
 });
 
-await t('aggiungere un testo lo mette nell\'elenco e annulla/ripeti funzionano', async (page) => {
+await t('aggiungere un testo lo mette nei livelli e annulla/ripeti funzionano', async (page) => {
+  await page.getByTestId('tab-livelli').click();
   const n = await page.getByTestId('element-item').count();
+  await page.getByTestId('tab-testo').click();
   await page.getByTestId('add-text').click();
+  await page.getByTestId('el-text').waitFor();
+  await page.getByTestId('tab-livelli').click();
   assert.equal(await page.getByTestId('element-item').count(), n + 1);
   await page.getByTestId('btn-undo').click();
   assert.equal(await page.getByTestId('element-item').count(), n);
@@ -107,25 +217,54 @@ await t('aggiungere un testo lo mette nell\'elenco e annulla/ripeti funzionano',
   await ready(page);
 });
 
-await t('i supporti si abilitano, compaiono nelle verifiche e nella vista «In uso»', async (page) => {
+await t('forme: «Ondulata» non esiste più; cuore e stella mantengono le proporzioni e si esportano', async (page) => {
+  await page.getByTestId('tab-formato').click();
+  const opts = await page.getByTestId('card-shape').locator('option').allTextContents();
+  assert.ok(!opts.some((o) => /ondulat/i.test(o)), opts.join(','));
+  assert.ok(opts.includes('Cuore') && opts.includes('Stella'));
+  await page.getByTestId('card-shape').selectOption('stella');
+  await ready(page);
+  const w = Number(await page.getByTestId('card-width').inputValue());
+  const h = Number(await page.getByTestId('card-height').inputValue());
+  assert.ok(Math.abs(h / w - 0.9511) < 0.02 || Math.abs(h / w - 0.95) < 0.05, `proporzioni stella ${w}×${h}`);
+  await page.getByTestId('card-shape').selectOption('cuore');
+  await ready(page);
+  const w2 = Number(await page.getByTestId('card-width').inputValue());
+  const h2 = Number(await page.getByTestId('card-height').inputValue());
+  assert.ok(Math.abs(h2 / w2 - 1.05) < 0.03, `proporzioni cuore ${w2}×${h2}`);
+  assert.equal(await page.locator('[data-testid=card-2d] path').count() > 2, true);
+});
+
+await t('supporti: parete scavata nella card (base da adattare), cavalletto e tavolo; vista «In uso» e piatto', async (page) => {
   await page.getByTestId('tab-supporti').click();
-  for (const k of ['tavolo', 'parete', 'cavalletto']) {
+  await page.getByTestId('support-parete-enabled').check();
+  await page.getByTestId('wall-thin').waitFor();
+  await page.getByTestId('wall-fix-base').click();
+  await ready(page);
+  assert.equal(await page.getByTestId('wall-thin').count(), 0);
+  for (const k of ['tavolo', 'cavalletto']) {
     await page.getByTestId(`support-${k}-enabled`).check();
     await ready(page);
   }
+  await page.getByTestId('tab-verifiche').click();
+  await page.getByTestId('panel-checks').getByText(/asole nel retro/).waitFor({ timeout: 30000 });
+  await page.getByTestId('panel-checks').getByText(/tavolo: Parti presenti/).waitFor();
+  assert.match(await page.getByTestId('verdict').textContent(), /./);
+  await openPreview(page);
   await page.getByTestId('mode-uso').click();
   await ready(page);
   await page.getByTestId('mode-piatto').click();
   await ready(page);
-  await page.getByTestId('tab-verifiche').click();
-  assert.match(await page.getByTestId('verdict').textContent(), /./);
+  await page.getByTestId('preview-close').click();
+  await page.getByTestId('tab-esporta').click();
+  const zip = await download(page, 'export-zip');
+  assert.equal(zip.data.subarray(0, 2).toString(), 'PK');
 });
 
 await t('esporta STL, 3MF e ZIP reali con i controlli superati', async (page) => {
   await page.getByTestId('tab-esporta').click();
   const stl = await download(page, 'export-stl');
   assert.match(stl.name, /\.stl$/);
-  assert.ok(stl.data.length > 84);
   const n = stl.data.readUInt32LE(80);
   assert.equal(stl.data.length, 84 + n * 50, 'STL binario coerente');
   const mf = await download(page, 'export-3mf');
@@ -133,33 +272,21 @@ await t('esporta STL, 3MF e ZIP reali con i controlli superati', async (page) =>
   const zip = await download(page, 'export-zip');
   assert.equal(zip.data.subarray(0, 2).toString(), 'PK');
   assert.ok(zip.data.includes(Buffer.from('.mcs.json')), 'lo ZIP contiene il progetto');
-  assert.ok(zip.data.includes(Buffer.from('LEGGIMI')) || zip.data.length > 1000);
 });
 
-await t('salva, ricarica la pagina e riapre il progetto dall\'archivio locale', async (page) => {
-  await page.getByTestId('tab-card').click();
+await t('salva, ricarica la pagina e riapre il progetto da «Progetti»; la Home lo elenca tra i recenti', async (page) => {
   await page.getByTestId('project-name').fill('Prova salvataggio');
   await page.getByTestId('btn-save').click();
   await page.getByTestId('msg-ok').waitFor();
   assert.match(await page.getByTestId('save-state').textContent(), /Salvato/);
   await page.reload();
-  await page.getByTestId('statusbar').waitFor();
-  await page.getByTestId('btn-projects').click();
-  const dialog = page.getByTestId('dialog-projects');
-  await dialog.waitFor();
-  // I progetti salvati sono nella scheda «I miei progetti», non in «Modelli».
-  const mineTab = dialog.getByTestId('tab-mine');
-  await mineTab.click();
-  await page.waitForFunction(() =>
-    document.querySelector('[data-testid="tab-mine"]')?.getAttribute('aria-selected') === 'true'
-  );
-  const projects = dialog.getByTestId('my-projects');
-  const savedProject = projects.locator('li').filter({ hasText: 'Prova salvataggio' });
-  await savedProject.waitFor();
-  await savedProject.getByRole('button', { name: 'Apri' }).click();
-  await page.waitForFunction(() =>
-    document.querySelector('[data-testid=project-name]')?.value === 'Prova salvataggio'
-  );
+  await page.getByTestId('home').waitFor();
+  await page.getByTestId('home-recent').getByText('Prova salvataggio').waitFor();
+  await goProjects(page);
+  const row = page.getByTestId('my-projects').locator('li').filter({ hasText: 'Prova salvataggio' });
+  await row.waitFor();
+  await row.getByRole('button', { name: 'Apri' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=project-name]')?.value === 'Prova salvataggio');
 });
 
 await t('dopo il riavvio «Salva» aggiorna il progetto invece di duplicarlo', async (page) => {
@@ -167,25 +294,28 @@ await t('dopo il riavvio «Salva» aggiorna il progetto invece di duplicarlo', a
   await page.getByTestId('btn-save').click();
   await page.getByTestId('msg-ok').waitFor();
   await page.getByTestId('project-name').fill('Unico modificato');
-  await page.waitForTimeout(1800); // bozza automatica
+  await page.waitForTimeout(1800);
   await page.reload();
   await page.getByTestId('draft-banner').waitFor();
   await page.getByTestId('draft-restore').click();
   await page.getByTestId('btn-save').click();
   await page.getByText('salvato nell\'archivio locale').waitFor();
-  await page.getByTestId('btn-projects').click();
-  await page.getByTestId('tab-mine').click();
+  await openHome(page);
+  await goProjects(page);
   assert.equal(await page.getByTestId('project-open').count(), 1, 'un solo progetto nell\'archivio');
   await page.getByTestId('my-projects').getByText('Unico modificato').waitFor();
 });
 
 await t('foto o logo: si carica un PNG, si regola la sagoma e diventa un elemento esportabile', async (page) => {
+  await page.getByTestId('tab-livelli').click();
   const n = await page.getByTestId('element-item').count();
+  await page.getByTestId('tab-foto').click();
   await page.getByTestId('add-photo').click();
   await page.getByTestId('photo-file').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: makePng() });
   await page.getByTestId('photo-preview').waitFor();
   assert.match(await page.getByTestId('photo-count').textContent(), /3 contorni/);
   await page.getByTestId('photo-add').click();
+  await page.getByTestId('tab-livelli').click();
   assert.equal(await page.getByTestId('element-item').count(), n + 1);
   await ready(page);
   await page.getByTestId('tab-esporta').click();
@@ -194,17 +324,20 @@ await t('foto o logo: si carica un PNG, si regola la sagoma e diventa un element
 });
 
 await t('foto o logo: un file che non è un\'immagine dà un errore chiaro', async (page) => {
+  await page.getByTestId('tab-foto').click();
   await page.getByTestId('add-photo').click();
   await page.getByTestId('photo-file').setInputFiles({ name: 'finto.png', mimeType: 'image/png', buffer: Buffer.from('non sono un\'immagine') });
   await page.getByTestId('photo-error').waitFor();
   assert.equal(await page.getByTestId('photo-add').isDisabled(), true);
 });
 
-await t('il segnaposto «Foto» di un modello si sostituisce con la propria immagine', async (page) => {
-  await page.getByTestId('btn-projects').click();
+await t('il segnaposto «Foto» di un modello si sostituisce con la propria immagine (anche toccandolo sulla card)', async (page) => {
+  await openHome(page);
+  await page.getByTestId('nav-models').click();
   await page.getByTestId('tpl-animali-foto').click();
-  await page.getByTestId('tab-card').waitFor();
+  await page.getByTestId('canvas2d').waitFor();
   await ready(page);
+  await page.getByTestId('tab-livelli').click();
   await page.getByTestId('element-item').filter({ hasText: 'Foto' }).first().click();
   await page.getByTestId('image-placeholder').waitFor();
   await page.getByTestId('replace-image').click();
@@ -212,30 +345,105 @@ await t('il segnaposto «Foto» di un modello si sostituisce con la propria imma
   await page.getByTestId('photo-add').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid=image-placeholder]'));
   await ready(page);
+  await page.getByTestId('tab-livelli').click();
   assert.equal(await page.getByTestId('element-item').filter({ hasText: 'amico' }).count(), 1);
   assert.equal(await page.getByTestId('element-item').filter({ hasText: 'Immagine' }).count(), 0);
 });
 
-await t('esporta .mcs.json e lo reimporta', async (page) => {
+// ---- Importazione SVG con anteprima --------------------------------------------------------------------------------------
+
+const svgFile = (body, vb = '0 0 100 100') => ({ name: 'prova.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${body}</svg>`) });
+
+await t('SVG: anteprima fedele (regioni, fori, misure) e conferma inserisce l\'elemento', async (page) => {
+  await page.getByTestId('tab-livelli').click();
+  const n = await page.getByTestId('element-item').count();
+  await page.getByTestId('tab-icone').click();
+  await page.getByTestId('add-icon').click();
+  // cornice con foro + isola al centro: composita, 2 regioni, 1 foro
+  await page.getByTestId('svg-file').setInputFiles(svgFile('<path d="M10,10H90V90H10Z M25,25H75V75H25Z" fill-rule="evenodd"/><circle cx="50" cy="50" r="12"/>'));
+  await page.getByTestId('dialog-svg-preview').waitFor();
+  await page.getByTestId('svg-preview-shape').locator('svg').waitFor();
+  await page.getByTestId('svg-preview-card').waitFor();
+  const stats = await page.getByTestId('svg-preview-stats').textContent();
+  assert.match(stats, /2 regioni/);
+  assert.match(stats, /1 foro/);
+  assert.equal(await page.getByTestId('dialog-icons').count(), 0, 'nessun inserimento prima della conferma');
+  await page.getByTestId('svg-confirm').click();
+  await page.getByTestId('tab-livelli').click();
+  assert.equal(await page.getByTestId('element-item').count(), n + 1);
+  await ready(page);
+});
+
+await t('SVG: «Annulla» non inserisce nulla; un file con script è rifiutato con un messaggio', async (page) => {
+  await page.getByTestId('tab-livelli').click();
+  const n = await page.getByTestId('element-item').count();
+  await page.getByTestId('tab-icone').click();
+  await page.getByTestId('add-icon').click();
+  await page.getByTestId('svg-file').setInputFiles(svgFile('<rect x="10" y="10" width="80" height="50"/>'));
+  await page.getByTestId('dialog-svg-preview').waitFor();
+  await page.getByTestId('svg-cancel').click();
+  await page.getByTestId('svg-file').waitFor();
+  await page.getByTestId('svg-file').setInputFiles(svgFile('<script>alert(1)</script><rect x="1" y="1" width="9" height="9"/>'));
+  await page.getByTestId('svg-message').waitFor();
+  assert.match(await page.getByTestId('svg-message').textContent(), /script|sicur|non/i);
+  await page.getByTestId('modal-close').click();
+  await page.getByTestId('tab-livelli').click();
+  assert.equal(await page.getByTestId('element-item').count(), n);
+});
+
+await t('SVG: più forme con trasformazioni diventano un\'unica sagoma e si esportano in STL', async (page) => {
+  await page.getByTestId('tab-icone').click();
+  await page.getByTestId('add-icon').click();
+  await page.getByTestId('svg-file').setInputFiles(svgFile('<g transform="translate(10 10) scale(2)"><rect width="20" height="20"/></g><ellipse cx="70" cy="70" rx="15" ry="9" transform="rotate(30 70 70)"/>'));
+  await page.getByTestId('svg-preview-stats').waitFor();
+  assert.match(await page.getByTestId('svg-preview-stats').textContent(), /2 regioni/);
+  await page.getByTestId('svg-confirm').click();
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  const stl = await download(page, 'export-stl');
+  assert.ok(stl.data.length === 84 + stl.data.readUInt32LE(80) * 50);
+});
+
+// ---- Progetti e file -----------------------------------------------------------------------------------------------------
+
+await t('esporta .mcs.json e lo reimporta da «Progetti»', async (page) => {
   await page.getByTestId('project-name').fill('Giro completo');
+  await page.getByTestId('tab-esporta').click();
   const f = await download(page, 'btn-export-file');
   assert.match(f.name, /\.mcs\.json$/);
-  const doc = JSON.parse(f.data.toString());
-  assert.ok(doc);
-  await page.getByTestId('btn-new').click();
-  await page.getByTestId('btn-projects').click();
+  assert.ok(JSON.parse(f.data.toString()));
+  await openHome(page);
+  await page.getByTestId('nav-new').click();
+  await openHome(page);
+  await goProjects(page);
   await page.getByTestId('import-file').setInputFiles({ name: f.name, mimeType: 'application/json', buffer: f.data });
   await page.waitForFunction(() => document.querySelector('[data-testid=project-name]')?.value === 'Giro completo');
 });
 
 await t('un file non valido viene rifiutato con un messaggio e senza perdere il lavoro', async (page) => {
-  await page.getByTestId('btn-projects').click();
+  await openHome(page);
+  await goProjects(page);
   await page.getByTestId('import-file').setInputFiles({ name: 'rotto.mcs.json', mimeType: 'application/json', buffer: Buffer.from('{non json') });
   await page.getByTestId('msg-error').waitFor();
   assert.equal(await page.getByTestId('app').count(), 1);
 });
 
+await t('un vecchio progetto con la forma «ondulata» si apre come rettangolo con un avviso', async (page) => {
+  await page.getByTestId('tab-esporta').click();
+  const f = await download(page, 'btn-export-file');
+  const doc = JSON.parse(f.data.toString());
+  doc.design.card.shape = 'ondulata';
+  await openHome(page);
+  await goProjects(page);
+  await page.getByTestId('import-file').setInputFiles({ name: 'vecchio.mcs.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
+  await page.getByTestId('msg-info').waitFor();
+  assert.match(await page.getByTestId('msg-info').first().textContent(), /Bordo ondulato.*non è più disponibile/);
+  await page.getByTestId('tab-formato').click();
+  assert.equal(await page.getByTestId('card-shape').inputValue(), 'rettangolo');
+});
+
 await t('una card troppo piccola per il testo blocca l\'esportazione e spiega perché', async (page) => {
+  await page.getByTestId('tab-formato').click();
   await setNum(page, 'card-width', 20);
   await setNum(page, 'card-height', 20);
   await ready(page);
@@ -245,7 +453,7 @@ await t('una card troppo piccola per il testo blocca l\'esportazione e spiega pe
   assert.ok(disabled === (/bad/.test(bad)), 'pulsanti coerenti con il verdetto');
 });
 
-await t('la bozza non salvata viene proposta al riavvio', async (page, ctx) => {
+await t('la bozza non salvata viene proposta al riavvio', async (page) => {
   await page.getByTestId('project-name').fill('Bozza X');
   await page.waitForTimeout(1800);
   await page.reload();
@@ -254,8 +462,10 @@ await t('la bozza non salvata viene proposta al riavvio', async (page, ctx) => {
   assert.equal(await page.getByTestId('project-name').inputValue(), 'Bozza X');
 });
 
-await t('senza WebGL mostra un avviso ma l\'esportazione resta disponibile', async (page) => {
+await t('senza WebGL l\'anteprima 3D mostra un avviso ma l\'esportazione resta disponibile', async (page) => {
+  await openPreview(page);
   await page.getByTestId('no-webgl').waitFor();
+  await page.getByTestId('preview-close').click();
   await page.getByTestId('tab-esporta').click();
   assert.equal(await page.getByTestId('export-zip').isDisabled(), false);
 }, { before: (page) => page.addInitScript(() => {

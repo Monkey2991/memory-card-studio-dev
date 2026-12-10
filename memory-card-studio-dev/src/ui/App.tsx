@@ -5,19 +5,26 @@ import { clearDraft, docFromFileText, docToFileText, loadDraft, saveDraft, saveP
 import { safeFileName } from '../export/filename.ts';
 import { newProjectId } from '../domain/defaults.ts';
 import { INVALID_FILE_MESSAGE } from '../export/projectFile.ts';
-import { ChecksPanel, CardPanel, ElementList, ElementPanel, ExportPanel, type ExportNotice, SupportsPanel } from './panels.tsx';
-import { IconDialog, ProjectsDialog } from './dialogs.tsx';
+import { ChecksPanel, ElementList, ElementPanel, ExportPanel, FormatPanel, FramePanel, type ExportNotice, SupportsPanel } from './panels.tsx';
+import { IconDialog } from './dialogs.tsx';
+import { Canvas2D } from './Canvas2D.tsx';
+import { HomeScreen, ModelsScreen, ProjectsScreen, SiteHeader, type Screen } from './screens.tsx';
+import { textElement, DEFAULT_INK } from '../domain/defaults.ts';
 import { PhotoDialog } from './PhotoDialog.tsx';
 import { ViewerPane } from './ViewerPane.tsx';
 import { browserKv, downloadText, loadFonts, store, useStore, type FontsState } from './runtime.ts';
 
-type Tab = 'card' | 'elemento' | 'supporti' | 'verifiche' | 'esporta';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'card', label: 'Card' },
-  { id: 'elemento', label: 'Elemento' },
-  { id: 'supporti', label: 'Supporti' },
-  { id: 'verifiche', label: 'Verifiche' },
-  { id: 'esporta', label: 'Esporta' },
+type Tool = 'testo' | 'icone' | 'foto' | 'cornice' | 'formato' | 'livelli' | 'supporti' | 'verifiche' | 'esporta';
+const TOOLS: { id: Tool; label: string; icon: string }[] = [
+  { id: 'testo', label: 'Testo', icon: 'T' },
+  { id: 'icone', label: 'Icone', icon: '★' },
+  { id: 'foto', label: 'Foto', icon: '▣' },
+  { id: 'cornice', label: 'Cornice', icon: '▢' },
+  { id: 'formato', label: 'Formato', icon: '⤢' },
+  { id: 'livelli', label: 'Livelli', icon: '☰' },
+  { id: 'supporti', label: 'Supporti', icon: '⌂' },
+  { id: 'verifiche', label: 'Verifiche', icon: '✓' },
+  { id: 'esporta', label: 'Esporta', icon: '⇩' },
 ];
 
 interface Message {
@@ -35,8 +42,10 @@ export function App() {
   const [fonts, setFonts] = useState<FontsState | null>(null);
   const [ev, setEv] = useState<Evaluation | null>(null);
   const [busy, setBusy] = useState(true);
-  const [tab, setTab] = useState<Tab>('card');
-  const [dialog, setDialog] = useState<'icons' | 'projects' | 'photo' | null>(null);
+  const [tool, setTool] = useState<Tool>('formato');
+  const [screen, setScreen] = useState<Screen>('home');
+  const [preview, setPreview] = useState(false);
+  const [dialog, setDialog] = useState<'icons' | 'photo' | null>(null);
   const [photoTarget, setPhotoTarget] = useState<string | null>(null);
   const [notice, setNotice] = useState<ExportNotice | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -102,7 +111,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (ui.selectedId) setTab('elemento');
+    const el = ui.selectedId ? store.snapshot.doc.design.elements.find((e) => e.id === ui.selectedId) : null;
+    if (el) setTool(el.type === 'text' ? 'testo' : el.type === 'icon' ? 'icone' : 'foto');
   }, [ui.selectedId]);
 
   // Tastiera --------------------------------------------------------------------------------
@@ -133,14 +143,22 @@ export function App() {
     setProjectId(id);
     setDraft(null);
     setNotice(null);
-    setTab('card');
+    setTool('formato');
     setDialog(null);
+    setPreview(false);
+    setScreen('editor');
     if (markSaved) clearDraft(kvEnv.kv);
     for (const w of warnings) say('info', w);
   };
 
   const onNew = () => {
     if (confirmDiscard()) replaceDoc(newDoc(), newProjectId(), true);
+  };
+  const onTemplate = (d: Doc) => {
+    if (confirmDiscard()) replaceDoc(d, newProjectId(), true);
+  };
+  const onOpenProject = (d: Doc, id: string, w: string[]) => {
+    if (confirmDiscard()) replaceDoc(d, id, true, w);
   };
 
   const onSave = () => {
@@ -173,24 +191,15 @@ export function App() {
     }
   };
 
-  return (
-    <div className="app" data-testid="app">
-      <header className="topbar">
-        <h1>Memory Card Studio</h1>
-        <nav className="actions" aria-label="Progetto">
-          <button type="button" className="btn" data-testid="btn-new" onClick={onNew}>Nuovo</button>
-          <button type="button" className="btn" data-testid="btn-projects" onClick={() => setDialog('projects')}>Progetti…</button>
-          <button type="button" className="btn primary" data-testid="btn-save" onClick={onSave}>Salva</button>
-          <button type="button" className="btn" data-testid="btn-export-file" onClick={onExportFile}>Esporta .mcs.json</button>
-          <span className="sep" />
-          <button type="button" className="btn" data-testid="btn-undo" disabled={!snap.canUndo} onClick={() => store.undo()} title="Annulla (Ctrl+Z)">Annulla</button>
-          <button type="button" className="btn" data-testid="btn-redo" disabled={!snap.canRedo} onClick={() => store.redo()} title="Ripeti (Ctrl+Maiusc+Z)">Ripeti</button>
-        </nav>
-        <span className={`save-state ${snap.dirty ? 'dirty' : ''} ${saveState && !saveState.ok ? 'bad' : ''}`} data-testid="save-state" role="status">
-          {saveState && !saveState.ok ? saveState.text : snap.dirty ? `● Modifiche non salvate${saveState ? ` · ${saveState.text}` : ''}` : saveState ? saveState.text : 'Nessuna modifica'}
-        </span>
-      </header>
+  const sel = doc.design.elements.find((e) => e.id === ui.selectedId) ?? null;
+  const replaceImage = (id: string) => { setPhotoTarget(id); setDialog('photo'); };
+  const selectedPanel = (type: 'text' | 'icon' | 'image') => (sel && sel.type === type
+    ? <ElementPanel doc={doc} selectedId={ui.selectedId} onReplaceImage={replaceImage} />
+    : null);
+  const inEditor = screen === 'editor';
 
+  const banners = (
+    <>
       {draft ? (
         <div className="banner info" data-testid="draft-banner" role="alert">
           <span>È stata trovata una bozza non salvata{draft.savedAt ? ` del ${new Date(draft.savedAt).toLocaleString('it-IT')}` : ''} («{draft.doc.name}»).</span>
@@ -215,31 +224,114 @@ export function App() {
           ))}
         </div>
       ) : null}
+    </>
+  );
+
+  const screenProps = {
+    kv: kvEnv.kv,
+    persistent: kvEnv.persistent,
+    textPath: fonts?.textPath ?? null,
+    onTemplate,
+    onOpen: onOpenProject,
+    onError: (m: string) => say('error', m),
+    onImportFile: (f: File) => void onImportFile(f),
+    onGo: (s: Screen) => setScreen(s),
+    onNew,
+  };
+
+  if (!inEditor) {
+    return (
+      <div className="app site" data-testid="app">
+        <SiteHeader screen={screen} onGo={setScreen} onNew={onNew} />
+        {banners}
+        {screen === 'home' ? <HomeScreen {...screenProps} onCategory={() => setScreen('models')} /> : null}
+        {screen === 'models' ? <ModelsScreen textPath={screenProps.textPath} onTemplate={onTemplate} /> : null}
+        {screen === 'projects' ? <ProjectsScreen {...screenProps} /> : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="app editor" data-testid="app">
+      <header className="topbar">
+        <button type="button" className="btn" data-testid="btn-back" aria-label="Torna alla home" onClick={() => setScreen('home')}>←</button>
+        <input type="text" className="name-input" aria-label="Nome del progetto" data-testid="project-name" maxLength={60} value={doc.name} onChange={(e) => store.update((d) => ({ ...d, name: e.currentTarget.value }), 'nome')} />
+        <span className={`save-state ${snap.dirty ? 'dirty' : ''} ${saveState && !saveState.ok ? 'bad' : ''}`} data-testid="save-state" role="status">
+          {saveState && !saveState.ok ? saveState.text : snap.dirty ? `● Modifiche non salvate${saveState ? ` · ${saveState.text}` : ''}` : saveState ? saveState.text : 'Salvato'}
+        </span>
+        <nav className="actions" aria-label="Progetto">
+          <button type="button" className="btn" data-testid="btn-undo" disabled={!snap.canUndo} onClick={() => store.undo()} title="Annulla (Ctrl+Z)" aria-label="Annulla">↶</button>
+          <button type="button" className="btn" data-testid="btn-redo" disabled={!snap.canRedo} onClick={() => store.redo()} title="Ripeti (Ctrl+Maiusc+Z)" aria-label="Ripeti">↷</button>
+          <button type="button" className="btn" data-testid="btn-save" onClick={onSave}>Salva</button>
+          <button type="button" className="btn" data-testid="btn-preview3d" aria-pressed={preview} onClick={() => setPreview((v) => !v)}>Anteprima 3D</button>
+          <button type="button" className="btn primary" data-testid="btn-export" onClick={() => setTool('esporta')}>Esporta</button>
+        </nav>
+      </header>
+      {banners}
 
       <main className="workspace">
-        <aside className="left" aria-label="Elementi">
-          <h2>Elementi</h2>
-          <ElementList doc={doc} selectedId={ui.selectedId} onAddIcon={() => setDialog('icons')} onAddPhoto={() => { setPhotoTarget(null); setDialog('photo'); }} />
-        </aside>
-        <section className="center" aria-label="Anteprima">
-          <ViewerPane ev={ev} busy={busy} mode={ui.viewMode} useSupport={ui.useSupport} />
+        <nav className="rail" aria-label="Strumenti" role="tablist">
+          {TOOLS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tool === t.id} className={tool === t.id ? 'tool on' : 'tool'} data-testid={`tab-${t.id}`} onClick={() => setTool(t.id)}>
+              <span className="ico" aria-hidden="true">{t.icon}</span><span>{t.label}</span>
+            </button>
+          ))}
+        </nav>
+        <section className="center" aria-label="Card">
+          <Canvas2D doc={doc} textPath={fonts?.textPath ?? null} selectedId={ui.selectedId} onPlaceholder={replaceImage} />
           <div className={`statusbar ${ev ? (ev.canExport ? 'ok' : 'bad') : ''}`} data-testid="statusbar" role="status">
             {ev ? ev.summary : 'Calcolo del modello…'}
           </div>
         </section>
-        <aside className="right" aria-label="Proprietà">
-          <div className="seg tabs" role="tablist">
-            {TABS.map((t) => (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} data-testid={`tab-${t.id}`} onClick={() => setTab(t.id)}>{t.label}</button>
-            ))}
-          </div>
-          {tab === 'card' ? <CardPanel doc={doc} /> : null}
-          {tab === 'elemento' ? <ElementPanel doc={doc} selectedId={ui.selectedId} onReplaceImage={(id) => { setPhotoTarget(id); setDialog('photo'); }} /> : null}
-          {tab === 'supporti' ? <SupportsPanel doc={doc} ev={ev} viewSupport={ui.useSupport} /> : null}
-          {tab === 'verifiche' ? <ChecksPanel ev={ev} busy={busy} /> : null}
-          {tab === 'esporta' ? <ExportPanel doc={doc} ev={ev} notice={notice} onNotice={setNotice} /> : null}
+        <aside className="panel" aria-label="Strumento" data-tool={tool}>
+          {tool === 'testo' ? (
+            <div className="panel-body" data-testid="panel-testo">
+              <button type="button" className="btn primary wide" data-testid="add-text" onClick={() => {
+                const c = doc.design.card;
+                const el = textElement('Nuovo testo', c.width / 2, c.height / 2, 8, 'Nunito', DEFAULT_INK);
+                store.update((d) => addElement(d, el));
+                store.setUi({ selectedId: el.id });
+              }}>+ Aggiungi testo</button>
+              {selectedPanel('text') ?? <p className="empty">Tocca un testo sulla card per modificarlo, oppure aggiungine uno.</p>}
+            </div>
+          ) : null}
+          {tool === 'icone' ? (
+            <div className="panel-body" data-testid="panel-icone">
+              <button type="button" className="btn primary wide" data-testid="add-icon" onClick={() => setDialog('icons')}>+ Icona o SVG</button>
+              {selectedPanel('icon') ?? <p className="empty">Scegli un'icona dalla libreria o importa un tuo SVG: vedrai un'anteprima prima di inserirlo.</p>}
+            </div>
+          ) : null}
+          {tool === 'foto' ? (
+            <div className="panel-body" data-testid="panel-foto">
+              <button type="button" className="btn primary wide" data-testid="add-photo" onClick={() => { setPhotoTarget(null); setDialog('photo'); }}>+ Foto o logo</button>
+              {selectedPanel('image') ?? <p className="empty">La foto diventa una sagoma in rilievo: scegli soglia, dettaglio e inversione nell'anteprima.</p>}
+            </div>
+          ) : null}
+          {tool === 'cornice' ? <FramePanel doc={doc} /> : null}
+          {tool === 'formato' ? <FormatPanel doc={doc} /> : null}
+          {tool === 'livelli' ? <ElementList doc={doc} selectedId={ui.selectedId} onAddIcon={() => setDialog('icons')} onAddPhoto={() => { setPhotoTarget(null); setDialog('photo'); }} /> : null}
+          {tool === 'supporti' ? <SupportsPanel doc={doc} ev={ev} viewSupport={ui.useSupport} /> : null}
+          {tool === 'verifiche' ? <ChecksPanel ev={ev} busy={busy} /> : null}
+          {tool === 'esporta' ? (
+            <div>
+              <ExportPanel doc={doc} ev={ev} notice={notice} onNotice={setNotice} />
+              <div className="panel-body">
+                <button type="button" className="btn wide" data-testid="btn-export-file" onClick={onExportFile}>Esporta il progetto (.mcs.json)</button>
+              </div>
+            </div>
+          ) : null}
         </aside>
       </main>
+
+      {preview ? (
+        <div className="preview-sheet" data-testid="preview3d" role="dialog" aria-label="Anteprima 3D">
+          <header>
+            <h2>Anteprima 3D</h2>
+            <button type="button" className="btn small" data-testid="preview-close" onClick={() => setPreview(false)}>Chiudi</button>
+          </header>
+          <ViewerPane ev={ev} busy={busy} mode={ui.viewMode} useSupport={ui.useSupport} />
+        </div>
+      ) : null}
 
       {dialog === 'icons' ? (
         <IconDialog card={doc.design.card} onClose={() => setDialog(null)} onPick={(el) => {
@@ -263,12 +355,6 @@ export function App() {
           }} />
         );
       })() : null}
-      {dialog === 'projects' ? (
-        <ProjectsDialog kv={kvEnv.kv} persistent={kvEnv.persistent} currentId={projectId} onClose={() => setDialog(null)} onError={(m) => say('error', m)}
-          onTemplate={(d) => { if (confirmDiscard()) replaceDoc(d, newProjectId(), true); }}
-          onOpen={(d, id, w) => { if (confirmDiscard()) replaceDoc(d, id, true, w); }}
-          onImportFile={(f) => void onImportFile(f)} />
-      ) : null}
     </div>
   );
 }

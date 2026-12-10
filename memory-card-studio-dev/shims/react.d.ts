@@ -17,10 +17,14 @@ declare namespace React {
   interface MouseEvent<T = Element> extends SyntheticEvent<T> { shiftKey: boolean; clientX: number; clientY: number }
   interface KeyboardEvent<T = Element> extends SyntheticEvent<T> { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }
   interface DragEvent<T = Element> extends SyntheticEvent<T> { dataTransfer: DataTransfer }
+  interface PointerEvent<T = Element> extends MouseEvent<T> { pointerId: number }
   type EventHandler<E> = (event: E) => void;
   interface DOMAttributes<T> {
     children?: ReactNode;
     onClick?: EventHandler<MouseEvent<T>>;
+    onPointerDown?: EventHandler<PointerEvent<T>>;
+    onPointerMove?: EventHandler<PointerEvent<T>>;
+    onPointerUp?: EventHandler<PointerEvent<T>>;
     onChange?: EventHandler<ChangeEvent<T>>;
     onInput?: EventHandler<ChangeEvent<T>>;
     onKeyDown?: EventHandler<KeyboardEvent<T>>;
@@ -33,6 +37,7 @@ declare namespace React {
   }
   interface HTMLAttributes<T> extends DOMAttributes<T> {
     key?: Key;
+    ref?: RefObject<T>;
     id?: string;
     className?: string;
     style?: Record<string, string | number>;

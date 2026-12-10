@@ -1012,10 +1012,13 @@ function countNodes(node: XmlNode): number {
  * SVG di anteprima, costruito solo da numeri e comandi del percorso (nessun testo del file
  * originale): sicuro da inserire nella pagina. Il colore è accettato solo come #rgb / #rrggbb.
  */
+/** Solo i caratteri di un tracciato SVG (comandi, numeri, separatori): niente virgolette né tag. */
+export const safePathData = (d: string): string => d.replace(/[^MmLlHhVvCcSsQqTtAaZz0-9.,\-+eE\s]/g, '');
+
 export function iconToSvg(icon: SvgIcon, color = '#000000'): string {
   const fillColor = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color) ? color : '#000000';
   const rule = icon.fillRule === 'evenodd' ? 'evenodd' : 'nonzero';
-  const d = icon.d.replace(/[^MLCQZ0-9.,\-\s]/g, '');
+  const d = safePathData(icon.d);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r3(icon.vbW)} ${r3(icon.vbH)}"><path d="${d}" fill="${fillColor}" fill-rule="${rule}"/></svg>`;
 }
 

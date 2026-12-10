@@ -3,6 +3,7 @@ import { type Doc, SUPPORT_KINDS, SUPPORT_LABELS, addElement, duplicateElement, 
 import { type DownloadFile, type ExportKind, exportFile } from '../app/exporting.ts';
 import type { Evaluation } from '../app/pipeline.ts';
 import { SUPPORT_PARAMS, type ParamSpec } from '../app/supportWorkflow.ts';
+import { minBaseThickness, WALL_SLOT_DEFAULTS, type WallSlotParams } from '../geometry/supports/wallSlot.ts';
 import { CARD_PRESETS, DEFAULT_INK, textElement } from '../domain/defaults.ts';
 import { FONTS } from '../domain/fonts.ts';
 import type { CardShape, DesignElement, EdgeMode, FrameStyle, IconElement, Mode, TextAlign, TextElement } from '../domain/types.ts';
@@ -40,14 +41,11 @@ const act = (fn: (d: Doc) => Doc, key?: string): void => store.update(fn, key);
 // ---------------------------------------------------------------------------------------------
 // Card
 
-export function CardPanel({ doc }: { doc: Doc }) {
+export function FormatPanel({ doc }: { doc: Doc }) {
   const c = doc.design.card;
   const preset = CARD_PRESETS.find((p) => p.id === c.preset) ? c.preset : 'custom';
   return (
-    <div className="panel-body" data-testid="panel-card">
-      <Section title="Progetto">
-        <TextField label="Nome" value={doc.name} maxLength={60} testId="project-name" onChange={(v) => act((d) => ({ ...d, name: v }), 'nome')} />
-      </Section>
+    <div className="panel-body" data-testid="panel-format">
       <Section title="Forma e dimensioni">
         <SelectField label="Formato" value={preset} testId="card-preset" options={[...CARD_PRESETS.map((p) => ({ value: p.id, label: p.label })), { value: 'custom', label: 'Personalizzato' }]} onChange={(v) => {
           const p = CARD_PRESETS.find((x) => x.id === v);
@@ -61,6 +59,7 @@ export function CardPanel({ doc }: { doc: Doc }) {
           </button>
         </div>
         <SelectField label="Forma" value={c.shape ?? 'rettangolo'} testId="card-shape" options={SHAPES} onChange={(v) => act((d) => setCard(d, { shape: v as CardShape }))} />
+        {c.shape === 'cuore' || c.shape === 'stella' ? <p className="hint">Cuore e stella mantengono le proporzioni naturali: cambiando una misura l'altra si adatta.</p> : null}
         <NumberField label="Raggio degli angoli" unit="mm" value={c.cornerRadius} min={0} max={60} step={0.5} testId="card-radius" onChange={(v) => act((d) => setCard(d, { cornerRadius: v }), 'card-r')} />
       </Section>
       <Section title="Spessori" hint="La profondità dell'incisione resta sempre almeno 0,4 mm sotto lo spessore della base.">
@@ -69,6 +68,14 @@ export function CardPanel({ doc }: { doc: Doc }) {
         <NumberField label="Profondità delle incisioni" unit="mm" value={c.engraveDepth} min={0.1} max={7.6} step={0.1} testId="card-engrave" onChange={(v) => act((d) => setCard(d, { engraveDepth: v }), 'card-ed')} />
         <ColorField label="Colore della base" value={c.baseColor} testId="card-color" onChange={(v) => act((d) => setCard(d, { baseColor: v }), 'card-c')} />
       </Section>
+    </div>
+  );
+}
+
+export function FramePanel({ doc }: { doc: Doc }) {
+  const c = doc.design.card;
+  return (
+    <div className="panel-body" data-testid="panel-frame">
       <Section title="Contorno">
         <Toggle label="Contorno attivo" checked={c.border.enabled} testId="border-enabled" onChange={(v) => act((d) => setBorder(d, { enabled: v }))} />
         <Segmented<EdgeMode> label="Modalità" value={c.border.mode} options={MODES} onChange={(v) => act((d) => setBorder(d, { mode: v }))} />
@@ -82,6 +89,15 @@ export function CardPanel({ doc }: { doc: Doc }) {
         <NumberField label="Larghezza" unit="mm" value={c.frame.width} min={0.4} max={4} step={0.1} onChange={(v) => act((d) => setFrame(d, { width: v }), 'fr-w')} />
         <ColorField label="Colore" value={c.frame.color} onChange={(v) => act((d) => setFrame(d, { color: v }), 'fr-c')} />
       </Section>
+    </div>
+  );
+}
+
+export function CardPanel({ doc }: { doc: Doc }) {
+  return (
+    <div data-testid="panel-card">
+      <FormatPanel doc={doc} />
+      <FramePanel doc={doc} />
     </div>
   );
 }
@@ -225,7 +241,7 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
   const [open, setOpen] = useState<SupportKind | null>('tavolo');
   return (
     <div className="panel-body" data-testid="panel-supports">
-      <p className="hint">Abilita i supporti da stampare insieme alla card. Ogni supporto è verificato con la misura della card e puoi vederlo montato nell'anteprima «In uso».</p>
+      <p className="hint">Abilita i supporti. Il fissaggio a parete è un'asola scavata nel retro della card (nessun supporto posteriore); il cavalletto regge la card appoggiata, senza clip; il supporto da tavolo ha anche uno schienale. Puoi vedere i pezzi montati nell'anteprima 3D «In uso».</p>
       {SUPPORT_KINDS.map((kind) => {
         const s = doc.supports[kind];
         const fitChecks = ev?.checks.filter((c) => c.id.startsWith(`${kind}-`)) ?? [];
@@ -240,6 +256,15 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
                 {open === kind ? 'Chiudi' : 'Parametri'}
               </button>
             </div>
+            {kind === 'parete' && s.enabled ? (() => {
+              const need = minBaseThickness({ ...WALL_SLOT_DEFAULTS, ...(s.params as Partial<WallSlotParams>) });
+              return doc.design.card.baseThickness < need - 1e-9 ? (
+                <div className="notice warn" role="alert" data-testid="wall-thin">
+                  <p>L'asola è scavata nel retro della card: serve una base di almeno {need.toFixed(1)} mm (ora {doc.design.card.baseThickness} mm).</p>
+                  <button type="button" className="btn small" data-testid="wall-fix-base" onClick={() => act((d) => setCard(d, { baseThickness: Math.min(8, Math.ceil(need * 10) / 10) }))}>Imposta la base a {(Math.ceil(need * 10) / 10).toFixed(1)} mm</button>
+                </div>
+              ) : null;
+            })() : null}
             {s.enabled && fitChecks.length > 0 ? (
               <ul className="mini-checks">
                 {fitChecks.map((c) => (

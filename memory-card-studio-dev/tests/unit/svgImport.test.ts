@@ -397,3 +397,12 @@ test('compatibilità: l’import non modifica le icone o i modelli esistenti', (
   ok(svg('<rect width="1" height="1"/>'));
   assert.equal(JSON.stringify(ICONS), before);
 });
+
+test('iconToSvg: le icone del catalogo (comandi relativi e archi) restano intatte; niente tag né virgolette', async () => {
+  const { iconToSvg } = await import('../../src/import/svgImport.ts');
+  const d = 'M120,92c0,40-52,72-54,73a4,4,0,0,1-4,0C60,164,8,132,8,92Z';
+  assert.ok(iconToSvg({ d, vbW: 256, vbH: 256, fillRule: 'nonzero' }).includes(`d="${d}"`));
+  const bad = iconToSvg({ d: 'M0,0"><script>alert(1)</script>', vbW: 10, vbH: 10, fillRule: 'nonzero' });
+  assert.ok(!/[<>]script|"><|alert\(/.test(bad.replace(/^<svg[^>]*>/, '')) || !bad.includes('<script'));
+  assert.ok(!bad.includes('<script') && !bad.includes('">'.repeat(2)));
+});

@@ -45,6 +45,23 @@ Serve Node ≥ 22.6. `npm run test:browser` richiede Playwright con Chromium e n
 - **Avvisi che non bloccano**: testo o icona vuoti; sporgenze minori; **rilievi o scanalature più stretti di 0,4 mm** (ugello da 0,4 mm; apertura morfologica su griglia da 0,05 mm, zone sotto 0,2 mm² ignorate perché sono punte di spigoli). I caratteri corsivi sottili (Great Vibes, Amatic) sotto circa 8 mm li generano: è una misura reale, non un falso allarme.
 - Il superamento delle verifiche **non** garantisce la stampa.
 
+## Fase 8 – interfaccia originale, supporti, forme, SVG
+
+**Interfaccia** (ricostruita dalla struttura dell'app originale compilata; il sorgente originale non è disponibile, quindi disposizione e flusso sono ricostruiti, non copiati):
+Home (Categorie, Modelli consigliati, Progetti recenti, «Nuova scheda»), Modelli (catalogo con filtro per categoria e anteprime), Progetti (archivio locale, apertura da file), editor con la card 2D al centro (clic per selezionare, trascinamento, zoom, badge «85 × 120 mm»), barra strumenti Testo · Icone · Foto · Cornice · Formato · Livelli · Supporti · Verifiche · Esporta, barra superiore con indietro, nome, «Salvato», annulla/ripeti, Salva, «Anteprima 3D», Esporta. Su smartphone la card sta in alto, il pannello sotto e la barra strumenti in basso. Tutte le funzioni della Fase 7 restano (verifiche prima dell'export, bozze, foto→rilievo, STL/3MF/ZIP, ecc.).
+
+**Supporti**
+- *Parete*: due asole a goccia scavate nel retro della card, nessun supporto posteriore. Servono almeno 4,5 mm di base (ritenuta 0,8 + testa 2,5 + fondo 1,2); il pannello propone di impostarla. L'export è bloccato se le asole escono dal contorno o toccano un'incisione.
+- *Cavalletto*: la card poggia su schienale e ritegno basso (3 mm), senza clip; il piedistallo si allunga finché il baricentro è stabile.
+- *Tavolo*: base invariata più uno schienale stretto dietro la card; il fronte resta libero.
+Le verifiche sono geometriche; tenuta, attrito e stampa vanno provati sul pezzo.
+
+**Forme**: «Ondulata» rimossa (i vecchi progetti si aprono come rettangolo, con avviso); cuore simmetrico e stella a 5 punte regolari, con proporzioni naturali mantenute.
+
+**Import SVG**: forme, tracciati, trasformazioni e fori sono uniti in una sagoma; prima dell'inserimento c'è un'anteprima (sagoma, risultato sulla card, regioni, fori, avvisi) con Conferma/Annulla. Script e contenuti pericolosi sono rifiutati; i tratti (stroke) non sono convertiti.
+
+**Non verificato**: nessuno slicer reale è stato usato; il controllo di tipi locale usa uno shim di React (quello ufficiale è `npm run typecheck`).
+
 ## Verifiche e limiti dichiarati
 
 - Un modello che supera le verifiche **non è dichiarato «pronto per la stampa»**: le verifiche sono geometriche (contorni chiusi, mesh coerenti, misure dei supporti) e il risultato va controllato nello slicer.

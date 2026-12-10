@@ -1,14 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { type Doc, docFromTemplate } from '../app/appState.ts';
-import { type LibraryEntry, deleteProject, listProjects, openProject } from '../app/persistence.ts';
-import { CATEGORIES } from '../domain/categories.ts';
 import { ICON_CATEGORIES, type CatalogIcon, catalogIconToElement, searchIcons } from '../domain/iconCatalog.ts';
-import { TEMPLATES } from '../domain/templates.ts';
 import type { IconElement } from '../domain/types.ts';
-import { type SvgIcon, iconToSvg, importSvg, svgIconToElement } from '../import/svgImport.ts';
+import { type SvgIcon, iconToSvg, importSvg, safePathData, svgIconToElement } from '../import/svgImport.ts';
 import { catalog } from './runtime.ts';
-import type { KeyValueStore } from '../app/persistence.ts';
 
 export function Modal({ title, onClose, children, testId }: { title: string; onClose: () => void; children: ReactNode; testId: string }) {
   return (
@@ -81,7 +76,7 @@ export function IconDialog({ card, onPick, onClose }: { card: { width: number; h
               <p className="hint">Risultato sulla scheda ({card.width} × {card.height} mm)</p>
               <svg data-testid="svg-preview-card" viewBox={view} width={160} style={{ background: '#fff', border: '1px solid #ddd' }}>
                 <rect x={0} y={0} width={card.width} height={card.height} fill="#f4ece4" stroke="#b9a99a" strokeWidth={0.6} />
-                <svg x={tx} y={ty} width={w} height={h} viewBox={`0 0 ${icon.vbW} ${icon.vbH}`} dangerouslySetInnerHTML={{ __html: `<path d="${icon.d}" fill="#2A211D" fill-rule="${icon.fillRule}"/>` }} />
+                <svg x={tx} y={ty} width={w} height={h} viewBox={`0 0 ${icon.vbW} ${icon.vbH}`} dangerouslySetInnerHTML={{ __html: `<path d="${safePathData(icon.d)}" fill="#2A211D" fill-rule="${icon.fillRule === 'evenodd' ? 'evenodd' : 'nonzero'}"/>` }} />
               </svg>
             </div>
           </div>
@@ -128,92 +123,6 @@ export function IconDialog({ card, onPick, onClose }: { card: { width: number; h
               {svgMsg.warnings.length ? <ul>{svgMsg.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul> : null}
             </div>
           ) : null}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Progetti
-
-export interface ProjectsDialogProps {
-  kv: KeyValueStore;
-  persistent: boolean;
-  currentId: string;
-  onTemplate: (doc: Doc) => void;
-  onOpen: (doc: Doc, id: string, warnings: string[]) => void;
-  onImportFile: (file: File) => void;
-  onClose: () => void;
-  onError: (message: string) => void;
-}
-
-export function ProjectsDialog({ kv, persistent, onTemplate, onOpen, onImportFile, onClose, onError }: ProjectsDialogProps) {
-  const [tab, setTab] = useState<'modelli' | 'miei'>('modelli');
-  const [version, setVersion] = useState(0);
-  const lib = useMemo(() => listProjects(kv), [kv, version]);
-  const entries: Omit<LibraryEntry, 'file'>[] = lib.ok ? lib.entries : [];
-  return (
-    <Modal title="Progetti" onClose={onClose} testId="dialog-projects">
-      <div className="modal-body">
-        <div className="seg tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'modelli'} className={tab === 'modelli' ? 'on' : ''} onClick={() => setTab('modelli')}>Modelli</button>
-          <button type="button" role="tab" aria-selected={tab === 'miei'} className={tab === 'miei' ? 'on' : ''} data-testid="tab-mine" onClick={() => setTab('miei')}>I miei progetti ({entries.length})</button>
-        </div>
-        {tab === 'modelli' ? (
-          <div data-testid="templates">
-            {CATEGORIES.map((cat) => {
-              const list = TEMPLATES.filter((t) => t.category === cat.id);
-              if (list.length === 0) return null;
-              return (
-                <section key={cat.id} className="tpl-group">
-                  <h3 style={{ color: cat.accent }}>{cat.label}</h3>
-                  <div className="tpl-grid">
-                    {list.map((t) => (
-                      <button key={t.id} type="button" className="tpl" data-testid={`tpl-${t.id}`} style={{ background: cat.bg }} onClick={() => {
-                        const d = docFromTemplate(t.id);
-                        if (d) onTemplate(d);
-                      }}>
-                        <strong>{t.name}</strong>
-                        <small>{t.description}</small>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        ) : (
-          <div data-testid="my-projects">
-            {!persistent ? <p className="notice error" role="alert">Il salvataggio locale non è disponibile in questo browser: i progetti restano solo in questa scheda. Usa «Esporta .mcs.json» per conservarli.</p> : null}
-            {!lib.ok ? <p className="notice error" role="alert">{lib.error}</p> : null}
-            {lib.ok && entries.length === 0 ? <p className="empty">Nessun progetto salvato. Usa «Salva» per aggiungerne uno.</p> : null}
-            <ul className="plist">
-              {entries.map((e) => (
-                <li key={e.id}>
-                  <span><strong>{e.name}</strong><small>{new Date(e.updatedAt).toLocaleString('it-IT')}</small></span>
-                  <button type="button" className="btn small" data-testid="project-open" onClick={() => {
-                    const r = openProject(kv, e.id);
-                    if (r.ok) onOpen(r.doc, e.id, r.warnings);
-                    else onError(r.error);
-                  }}>Apri</button>
-                  <button type="button" className="btn small danger" onClick={() => {
-                    if (!window.confirm(`Eliminare «${e.name}» dall'archivio locale?`)) return;
-                    const r = deleteProject(kv, e.id);
-                    if (!r.ok) onError(r.error);
-                    setVersion((v) => v + 1);
-                  }}>Elimina</button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div className="svg-import">
-          <h3>Da file</h3>
-          <input type="file" accept=".json,.mcs.json,application/json" data-testid="import-file" onChange={(e) => {
-            const f = e.currentTarget.files?.[0];
-            if (f) onImportFile(f);
-          }} />
         </div>
       </div>
     </Modal>
