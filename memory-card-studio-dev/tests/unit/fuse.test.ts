@@ -33,3 +33,12 @@ test('repairTJunctions è idempotente su una mesh già conforme', () => {
   const n = repairTJunctions(m);
   assert.equal(n.tri.length, m.tri.length);
 });
+
+test('parti con la stessa estensione in X (una sola lastra): solido valido, senza triangoli degeneri', async () => {
+  const { buildTableStand } = await import('../../src/geometry/supports/tableStand.ts');
+  const m = buildTableStand({ width: 85, height: 120, thickness: 3.5 }, { width: 24 });
+  const f = fuseParts(m.parts);
+  const r = validateMesh(f);
+  assert.ok(r.watertight && r.nonManifoldEdges === 0 && r.degenerate === 0 && r.volume > 0);
+  assert.equal(connectedComponents(f), 1);
+});

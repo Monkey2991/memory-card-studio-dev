@@ -35,6 +35,15 @@ export interface WallSlotParams {
   screwSpacing: number | 'auto';
   /** Distanza della cima della fessura dal bordo superiore della scheda, in mm. */
   topMargin: number;
+  /**
+   * Posizione di ogni asola (Fase 8): X del centro, in mm dal bordo sinistro della scheda, e Y del
+   * centro del cerchio d'ingresso, in mm dal bordo inferiore. 'auto' = posizione calcolata
+   * (simmetrica, a `screwSpacing` di distanza, `topMargin` sotto il bordo superiore).
+   */
+  slot1X: number | 'auto';
+  slot1Y: number | 'auto';
+  slot2X: number | 'auto';
+  slot2Y: number | 'auto';
   /** Parete minima tra l'asola e il contorno della scheda, in mm. */
   minWall: number;
 }
@@ -49,6 +58,10 @@ export const WALL_SLOT_DEFAULTS: Readonly<WallSlotParams> = {
   slotLength: 8,
   screwSpacing: 'auto',
   topMargin: 8,
+  slot1X: 'auto',
+  slot1Y: 'auto',
+  slot2X: 'auto',
+  slot2Y: 'auto',
   minWall: 1.2,
 };
 
@@ -61,13 +74,19 @@ export interface WallSlotPockets {
   guard: Polygon[];
   lipThickness: number;
   channelDepth: number;
-  metrics: { spacing: number; headOpening: number; slotWidth: number; slotLength: number; firstScrewHeight: number; totalDepth: number; minBase: number };
+  metrics: { centres: { x: number; y: number }[]; spacing: number; headOpening: number; slotWidth: number; slotLength: number; firstScrewHeight: number; totalDepth: number; minBase: number };
 }
 
 export interface WallSlotCard {
   width: number;
   height: number;
   baseThickness: number;
+}
+
+/** Posizioni calcolate di default (cerchio d'ingresso di ciascuna asola, coordinate scheda con Y dal basso). */
+export function defaultSlotCentres(card: WallSlotCard, params: WallSlotParams = WALL_SLOT_DEFAULTS): { x: [number, number]; y: [number, number] } {
+  const g = geometry(card, { ...params, slot1X: 'auto', slot2X: 'auto', slot1Y: 'auto', slot2Y: 'auto' });
+  return { x: g.xs, y: g.ys };
 }
 
 const LIMITS = {
@@ -99,9 +118,25 @@ export function validateWallSlot(card: WallSlotCard, params: WallSlotParams = WA
   if (card.baseThickness < need - 1e-9) {
     issues.push(`La base della scheda (${card.baseThickness} mm) è troppo sottile per l'asola nel retro: servono almeno ${need.toFixed(1)} mm (${params.lipThickness} di ritenuta + ${(params.screwHeadHeight + params.clearance).toFixed(1)} per la testa + ${params.floor} di fondo). Aumenta lo spessore della base.`);
   }
-  if (g.spacing < 2 * (g.headR + CHANNEL_EXTRA) + params.minWall) issues.push(`Distanza tra le viti ${g.spacing.toFixed(1)} mm troppo piccola: servono almeno ${(2 * g.headR + params.minWall).toFixed(1)} mm.`);
-  if (g.bigY - g.headR - CHANNEL_EXTRA < params.minWall) issues.push('La scheda è troppo bassa per contenere le asole con questa lunghezza di fessura e questo margine superiore.');
-  if (g.spacing / 2 + g.headR + CHANNEL_EXTRA + params.minWall > card.width / 2) issues.push(`Le asole escono dalla scheda: con distanza ${g.spacing.toFixed(1)} mm servono almeno ${(g.spacing + 2 * g.headR + 2 * CHANNEL_EXTRA + 2 * params.minWall).toFixed(1)} mm di larghezza.`);
+  if (params.slot1X !== 'auto') checkRange(issues, 'Asola 1: posizione X', params.slot1X, -1e4, 1e4);
+  if (params.slot2X !== 'auto') checkRange(issues, 'Asola 2: posizione X', params.slot2X, -1e4, 1e4);
+  if (params.slot1Y !== 'auto') checkRange(issues, 'Asola 1: posizione Y', params.slot1Y, -1e4, 1e4);
+  if (params.slot2Y !== 'auto') checkRange(issues, 'Asola 2: posizione Y', params.slot2Y, -1e4, 1e4);
+  if (issues.length > 0) return issues;
+  const outer = g.headR + CHANNEL_EXTRA + params.minWall;
+  g.xs.forEach((x, k) => {
+    const y = g.ys[k]!;
+    const n = k + 1;
+    if (x - outer < -1e-9) issues.push(`Asola ${n}: troppo vicina al bordo sinistro (servono almeno ${outer.toFixed(1)} mm dal centro al bordo, ora ${x.toFixed(1)} mm).`);
+    if (x + outer > card.width + 1e-9) issues.push(`Asola ${n}: troppo vicina al bordo destro (centro a ${(card.width - x).toFixed(1)} mm dal bordo, servono ${outer.toFixed(1)} mm).`);
+    if (y - outer < -1e-9) issues.push(`Asola ${n}: troppo vicina al bordo inferiore (servono almeno ${outer.toFixed(1)} mm sotto il centro).`);
+    if (y + params.slotLength + g.shankHalf + params.minWall > card.height + 1e-9) issues.push(`Asola ${n}: la fessura esce dal bordo superiore (altezza scheda ${card.height} mm, la fessura arriva a ${(y + params.slotLength + g.shankHalf + params.minWall).toFixed(1)} mm).`);
+  });
+  // Le due asole non si toccano: distanza tra i due segmenti verticali dei canali (con la parete minima).
+  const apart = 2 * (g.headR + CHANNEL_EXTRA) + params.minWall;
+  const dx = Math.abs(g.xs[1] - g.xs[0]);
+  const gapY = Math.max(0, Math.max(g.ys[0]!, g.ys[1]!) - Math.min(g.ys[0]! + params.slotLength, g.ys[1]! + params.slotLength));
+  if (Math.hypot(dx, gapY) < apart - 1e-9) issues.push(`Le due asole sono troppo vicine (${Math.hypot(dx, gapY).toFixed(1)} mm): servono almeno ${apart.toFixed(1)} mm tra i canali.`);
   return issues;
 }
 
@@ -109,10 +144,16 @@ function geometry(card: WallSlotCard, p: WallSlotParams) {
   const headR = p.screwHeadDiameter / 2 + p.clearance;
   const shankHalf = p.screwShankDiameter / 2 + p.clearance;
   const minSpacing = 2 * headR + p.minWall;
-  const spacing = p.screwSpacing === 'auto' ? Math.max(card.width / 2, minSpacing) : p.screwSpacing;
+  const autoSpacing = p.screwSpacing === 'auto' ? Math.max(card.width / 2, minSpacing) : p.screwSpacing;
   const slotTopCentre = card.height - p.topMargin - shankHalf; // centro della cappa superiore della fessura
-  const bigY = slotTopCentre - p.slotLength;
-  return { headR, shankHalf, spacing, bigY };
+  const autoY = slotTopCentre - p.slotLength;
+  const x1 = p.slot1X === 'auto' ? card.width / 2 - autoSpacing / 2 : p.slot1X;
+  const x2 = p.slot2X === 'auto' ? card.width / 2 + autoSpacing / 2 : p.slot2X;
+  const y1 = p.slot1Y === 'auto' ? autoY : p.slot1Y;
+  const y2 = p.slot2Y === 'auto' ? autoY : p.slot2Y;
+  // Distanza effettiva: se una sola X è stata scelta a mano, l'altra resta simmetrica rispetto alla scheda.
+  const spacing = Math.abs(x2 - x1);
+  return { headR, shankHalf, spacing, bigY: autoY, xs: [x1, x2] as [number, number], ys: [y1, y2] as [number, number], autoSpacing };
 }
 
 /** Costruisce le tasche nel retro. Lancia SupportError se i parametri non sono validi. */
@@ -120,13 +161,12 @@ export function buildWallSlot(card: WallSlotCard, overrides?: Partial<WallSlotPa
   const p = resolveParams(WALL_SLOT_DEFAULTS, overrides);
   throwIfIssues('parametro-non-valido', validateWallSlot(card, p));
   const g = geometry(card, p);
-  const xs = [card.width / 2 - g.spacing / 2, card.width / 2 + g.spacing / 2];
   const channelDepth = p.screwHeadHeight + p.clearance;
   if (channelDepth <= 0) throw new SupportError('geometria-non-realizzabile', 'Canale non valido.');
   return {
-    lip: xs.map((x) => keyholePolygon(x, g.bigY, g.headR, g.shankHalf, p.slotLength)),
-    channel: xs.map((x) => capsulePolygon(x, g.bigY, g.bigY + p.slotLength, g.headR + CHANNEL_EXTRA)),
-    guard: xs.map((x) => capsulePolygon(x, g.bigY, g.bigY + p.slotLength, g.headR + CHANNEL_EXTRA + p.minWall)),
+    lip: g.xs.map((x, k) => keyholePolygon(x, g.ys[k]!, g.headR, g.shankHalf, p.slotLength)),
+    channel: g.xs.map((x, k) => capsulePolygon(x, g.ys[k]!, g.ys[k]! + p.slotLength, g.headR + CHANNEL_EXTRA)),
+    guard: g.xs.map((x, k) => capsulePolygon(x, g.ys[k]!, g.ys[k]! + p.slotLength, g.headR + CHANNEL_EXTRA + p.minWall)),
     lipThickness: p.lipThickness,
     channelDepth,
     metrics: {
@@ -134,7 +174,8 @@ export function buildWallSlot(card: WallSlotCard, overrides?: Partial<WallSlotPa
       headOpening: 2 * g.headR,
       slotWidth: 2 * g.shankHalf,
       slotLength: p.slotLength,
-      firstScrewHeight: g.bigY,
+      firstScrewHeight: Math.min(g.ys[0]!, g.ys[1]!),
+      centres: g.xs.map((x, k) => ({ x, y: g.ys[k]! })),
       totalDepth: p.lipThickness + channelDepth,
       minBase: minBaseThickness(p),
     },

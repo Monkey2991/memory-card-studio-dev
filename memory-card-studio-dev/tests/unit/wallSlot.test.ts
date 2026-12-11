@@ -5,7 +5,8 @@ import type { Design } from '../../src/domain/types.ts';
 import { exportModelZip } from '../../src/export/modelExport.ts';
 import { meshVolume, validateMesh } from '../../src/geometry/meshTools.ts';
 import { signedArea } from '../../src/geometry/shapes.ts';
-import { WALL_SLOT_DEFAULTS, buildWallSlot, minBaseThickness, validateWallSlot } from '../../src/geometry/supports/wallSlot.ts';
+import { WALL_SLOT_DEFAULTS, type WallSlotParams, buildWallSlot, defaultSlotCentres, minBaseThickness, validateWallSlot } from '../../src/geometry/supports/wallSlot.ts';
+import { SupportError } from '../../src/geometry/supports/common.ts';
 import { makeTextToPath, type FontLike } from '../../src/geometry/textToPath.ts';
 import { readGolden } from '../helpers.ts';
 import { stlToMesh, unzip } from '../zipHelpers.ts';
@@ -112,7 +113,7 @@ test('robustezza: tra asola e bordo restano almeno la parete minima; il fondo ve
 
 test('card troppo stretta o forma che non contiene le asole: errore o esportazione bloccata, mai una card sbagliata', () => {
   const narrow = { width: 20, height: 120, baseThickness: 5 };
-  assert.ok(validateWallSlot(narrow).some((i) => /escono dalla scheda|troppo piccola/.test(i)));
+  assert.ok(validateWallSlot(narrow).some((i) => /troppo vicina al bordo|escono dalla scheda|troppo piccola/.test(i)));
   const d = thick();
   d.card.shape = 'cerchio';
   d.card.width = 24;
@@ -165,4 +166,38 @@ test('la forma cuore e quella stella: asole dentro il contorno o blocco esplicit
       if (!blocked) assert.equal(r.readiness.canExport, true, shape);
     } else assert.ok(r.errors.length > 0);
   }
+});
+
+test('asole regolabili: ogni asola ha X/Y propri; interasse = differenza delle X; i poligoni seguono la posizione', () => {
+  const card = { width: 85, height: 120, baseThickness: 5 };
+  const base = buildWallSlot(card);
+  const moved = buildWallSlot(card, { slot1X: 20, slot2X: 70, slot1Y: 60, slot2Y: 80 });
+  near(moved.metrics.spacing, 50);
+  assert.deepEqual(moved.metrics.centres, [{ x: 20, y: 60 }, { x: 70, y: 80 }]);
+  assert.notDeepEqual(moved.lip, base.lip);
+  const xs = moved.channel.map((poly) => (Math.min(...poly.map((q) => q[0])) + Math.max(...poly.map((q) => q[0]))) / 2);
+  near(xs[0]!, 20, 1e-6);
+  near(xs[1]!, 70, 1e-6);
+  // Predefinito invariato: simmetrico e a metà larghezza.
+  near(base.metrics.spacing, 42.5);
+  assert.deepEqual(defaultSlotCentres(card).x, [card.width / 2 - 21.25, card.width / 2 + 21.25]);
+});
+
+test('asole regolabili: posizioni pericolose rifiutate con messaggio (bordi, sovrapposizione, fuori scheda)', () => {
+  const card = { width: 85, height: 120, baseThickness: 5 };
+  const msgs = (o: Partial<WallSlotParams>) => validateWallSlot(card, { ...WALL_SLOT_DEFAULTS, ...o }).join(' | ');
+  assert.match(msgs({ slot1X: 2 }), /Asola 1: troppo vicina al bordo sinistro/);
+  assert.match(msgs({ slot2X: 84 }), /Asola 2: troppo vicina al bordo destro/);
+  assert.match(msgs({ slot1Y: 3 }), /bordo inferiore/);
+  assert.match(msgs({ slot2Y: 118 }), /esce dal bordo superiore/);
+  assert.match(msgs({ slot1X: 40, slot2X: 46 }), /troppo vicine/);
+  assert.equal(msgs({ slot1X: 20, slot2X: 65 }), '');
+  assert.throws(() => buildWallSlot(card, { slot1X: 1 }), (e: unknown) => e instanceof SupportError);
+});
+
+test('asole regolabili: dopo il cambio di formato le posizioni automatiche si riadattano', () => {
+  const small = buildWallSlot({ width: 60, height: 80, baseThickness: 5 });
+  const big = buildWallSlot({ width: 120, height: 160, baseThickness: 5 });
+  assert.ok(big.metrics.spacing > small.metrics.spacing);
+  assert.ok(big.metrics.firstScrewHeight > small.metrics.firstScrewHeight);
 });

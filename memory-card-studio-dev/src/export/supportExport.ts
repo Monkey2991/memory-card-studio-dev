@@ -88,15 +88,19 @@ function readme(supports: NamedSupport[], dirs: string[], warnings: string[], pl
   const lines: string[] = [
     'Memory Card Studio - esportazione supporti',
     '',
-    'IMPORTANTE: ogni parte è una shell chiusa separata. Nessuna unione booleana è stata eseguita:',
-    'gli STL di una cartella NON formano un unico solido unito. Per stampare un supporto intero usa il',
-    'file 3MF (le parti restano nello stesso oggetto) oppure importa tutti gli STL insieme nello slicer.',
+    'Per ogni supporto è indicato se le parti sono fuse in un solo solido (componenti connesse contate',
+    'sulla mesh esportata) oppure restano shell separate da stampare insieme.',
     '',
   ];
   supports.forEach((s, i) => {
     const c = s.components;
     lines.push(`== ${s.name} (${c.kind}) → cartella ${dirs[i]}/`, ...c.info.map((l) => `  ${l}`));
-    lines.push(`  Relazione tra le parti: ${c.relation}.`, '');
+    lines.push(
+      c.parts.length === 1 && c.componentCount === 1
+        ? '  Unione: un solo solido chiuso (1 componente connessa verificata sulla mesh esportata).'
+        : `  Unione: le parti NON formano un unico solido unito (${c.componentCount} componenti, relazione: ${c.relation}): restano shell separate; usa il file 3MF o importa tutti gli STL insieme nello slicer.`,
+      '',
+    );
   });
   if (plate) lines.push('piatto.3mf: tutti i supporti disposti sul piatto 256 × 256 mm.', '');
   lines.push(warnings.length ? 'AVVERTENZE:' : 'Nessuna avvertenza.', ...warnings.map((w) => `  - ${w}`), '');

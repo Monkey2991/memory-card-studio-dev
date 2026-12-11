@@ -195,8 +195,7 @@ test('ZIP: integrità, CRC, struttura per supporto, nomi sicuri e unici, LEGGIMI
   }
   const readme = z['LEGGIMI.txt']!.toString('utf8');
   assert.ok(readme.includes('NON formano un unico solido unito'));
-  assert.ok(readme.includes('sovrappongono'), 'avviso del cavalletto riportato');
-  assert.ok(r.warnings.some((w) => w.startsWith('Cavalletto:')));
+  assert.ok(readme.includes('un solo solido chiuso'), 'cavalletto e tavolo fusi: dichiarato nel LEGGIMI');
   assert.ok(r.files.includes('piatto.3mf'));
   assert.equal(r.layout.ok, true);
   const plate = unzip(z['piatto.3mf']!)['3D/3dmodel.model']!.toString();

@@ -30,6 +30,8 @@ import {
   MARGIN_EPSILON,
   bedWarning,
   checkRange,
+  outlineProfile,
+  usableBand,
   combineMasses,
   plaGrams,
   profileBounds,
@@ -89,6 +91,9 @@ export const TABLE_STAND_DEFAULTS: Readonly<TableStandParams> = {
   restWall: 3,
   restWidth: 'auto',
 };
+
+/** Distanza (mm) tra la cima dello schienale e il bordo superiore della scheda. */
+const PROP_MARGIN = 3;
 
 /** Altezza minima del labbro anteriore lungo la scheda: sotto questo valore non trattiene la scheda. */
 export const MIN_FRONT_LIP = 3;
@@ -150,7 +155,14 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
   const sin = Math.sin(theta);
   const cos = Math.cos(theta);
   const slot = card.thickness + 2 * p.clearance;
-  const standWidth = p.width === 'auto' ? Math.min(card.width, BED_SIZE) : p.width;
+  const prof = outlineProfile(card);
+  // Larghezza della base: segue la corda reale della scheda alla quota di presa (rettangolo: tutta la larghezza).
+  const gripSlice = prof.slice(Math.min(p.gripDepth, card.height / 2));
+  const chord = gripSlice.length > 0 ? Math.max(...gripSlice.map((q) => q[1])) - Math.min(...gripSlice.map((q) => q[0])) : 0;
+  if (p.width === 'auto' && chord < 12) {
+    throw new SupportError('geometria-non-realizzabile', 'La forma della scheda è troppo stretta nella zona di presa (meno di 12 mm): la base non può trattenerla in sicurezza.');
+  }
+  const standWidth = p.width === 'auto' ? Math.min(Math.max(chord, Math.min(24, card.width)), BED_SIZE) : p.width;
 
   // Fessura: asse della scheda u = (-sin, cos); normale verso il fronte n = (cos, sin) in (z, y).
   const rearCorner: [number, number] = [-(slot / 2) * cos, p.floorThickness];
@@ -187,8 +199,19 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
   });
 
   // Schienale: lastra dietro la scheda (a distanza `clearance`), più stretta della scheda: il fronte resta libero.
-  const restH = p.restHeight === 'auto' ? Math.max(p.gripDepth + 15, 0.6 * card.height) : p.restHeight;
-  const restWidth = p.restWidth === 'auto' ? Math.min(40, standWidth) : Math.min(p.restWidth, standWidth);
+  let restWidth = p.restWidth === 'auto' ? Math.min(40, standWidth, Math.max(10, 0.4 * card.width)) : Math.min(p.restWidth, standWidth);
+  let restH = p.restHeight === 'auto' ? Math.max(p.gripDepth + 15, 0.6 * card.height) : p.restHeight;
+  // Lo schienale deve appoggiare dove la scheda c'è davvero: altezza limitata alla cima del contorno sulla sua fascia.
+  let band = usableBand(prof, -restWidth / 2, restWidth / 2);
+  while (!band && restWidth > 8) {
+    restWidth *= 0.8;
+    band = usableBand(prof, -restWidth / 2, restWidth / 2);
+  }
+  if (!band) throw new SupportError('geometria-non-realizzabile', 'La forma della scheda non offre un appoggio per lo schienale al centro: scegli una forma più piena.');
+  if (band.top - PROP_MARGIN < restH) restH = Math.max(band.top - PROP_MARGIN, p.gripDepth + 5);
+  if (restH - Math.max(band.bottom, p.gripDepth) < 8) {
+    throw new SupportError('geometria-non-realizzabile', 'La forma della scheda lascia meno di 8 mm di appoggio per lo schienale: supporto non sicuro.');
+  }
   const at = (a: number, b: number): [number, number] => [slotFloorCenter[0] + a * cos - b * sin, slotFloorCenter[1] + a * sin + b * cos];
   const aBack = -slot / 2;
   const restProfile: Polygon = [at(aBack - p.restWall, p.gripDepth / 2), at(aBack, p.gripDepth / 2), at(aBack, restH), at(aBack - p.restWall, restH)];
@@ -196,9 +219,9 @@ export function buildTableStand(card: CardDims, overrides?: Partial<TableStandPa
 
   // Massa della card: baricentro a metà altezza sull'asse inclinato, con il bordo inferiore nella fessura.
   const cardMass: Mass = {
-    z: slotFloorCenter[0] - (card.height / 2) * sin,
-    y: slotFloorCenter[1] + (card.height / 2) * cos,
-    grams: plaGrams(card.width * card.height * card.thickness),
+    z: slotFloorCenter[0] - prof.centroid.y * sin,
+    y: slotFloorCenter[1] + prof.centroid.y * cos,
+    grams: plaGrams(prof.area * card.thickness),
   };
   const standMass = (part: SupportPart): Mass => sideMass(part) ?? { z: 0, y: 0, grams: 0 };
   const evaluate = (zRear: number) => combineMasses([cardMass, standMass(makePart(zRear)), standMass(restPart)]);

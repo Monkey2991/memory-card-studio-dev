@@ -93,6 +93,12 @@ export interface CardDims {
    * default: se manca, l'analisi lo segnala (vedi shapeWarnings) e non cambia la geometria dei supporti.
    */
   cornerRadius?: number;
+  /**
+   * Contorno reale della scheda (coordinate scheda: X da sinistra, Y verso il basso, in mm), se la
+   * forma non è il rettangolo. Fase 8: i supporti lo usano per adattare larghezze, posizioni e
+   * altezze utili (vedi `outlineProfile`). Senza contorno la scheda vale come rettangolo.
+   */
+  outline?: [number, number][];
 }
 
 export type SupportErrorCode = 'parametro-non-valido' | 'scheda-non-valida' | 'geometria-non-realizzabile' | 'non-stabile';
@@ -199,6 +205,7 @@ export function cardDimsFromSettings(
     height: card.height,
     thickness: card.baseThickness + Math.max(0, maxRelief),
     ...(card.shape ? { shape: card.shape } : {}),
+    ...(card.shape && !isDefaultShape(card.shape) ? { outline: shapeOutline({ shape: card.shape, width: card.width, height: card.height, cornerRadius: card.cornerRadius ?? 0 }) } : {}),
     // Solo se presente e valido: nessun valore inventato.
     ...(typeof card.cornerRadius === 'number' && Number.isFinite(card.cornerRadius) ? { cornerRadius: card.cornerRadius } : {}),
   };
@@ -526,4 +533,111 @@ export function tiltedCardEnvelope(card: CardDims, origin: [number, number], the
     return [origin[0] + z, origin[1] + y];
   });
   return { id: 'card', name: 'Ingombro della card', plane: 'laterale', origin: -card.width / 2, extrude: card.width, profile: [profile] };
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Profilo della scheda (Fase 8): sezioni verticali e orizzontali del contorno reale
+// ---------------------------------------------------------------------------------------------
+
+export interface OutlineProfile {
+  width: number;
+  height: number;
+  /** Quota (dal bordo inferiore, verso l'alto) del punto più basso del contorno sulla verticale x (x centrato). null se la scheda non c'è. */
+  bottomAt(x: number): number | null;
+  topAt(x: number): number | null;
+  /** Intervalli [x0, x1] (x centrato) occupati dalla scheda alla quota y dal basso. */
+  slice(y: number): [number, number][];
+  /** Area (mm²) e baricentro (x centrato, y dal basso). */
+  area: number;
+  centroid: { x: number; y: number };
+}
+
+/** Sezioni del contorno della scheda. Senza `outline` la scheda è il rettangolo width × height. */
+export function outlineProfile(card: Pick<CardDims, 'width' | 'height' | 'outline'>): OutlineProfile {
+  const { width: w, height: h } = card;
+  const pts = card.outline;
+  if (!pts || pts.length < 3) {
+    return {
+      width: w,
+      height: h,
+      bottomAt: (x) => (Math.abs(x) <= w / 2 ? 0 : null),
+      topAt: (x) => (Math.abs(x) <= w / 2 ? h : null),
+      slice: (y) => (y >= 0 && y <= h ? [[-w / 2, w / 2]] : []),
+      area: w * h,
+      centroid: { x: 0, y: h / 2 },
+    };
+  }
+  // Coordinate: x centrato, y dal basso.
+  // Si normalizza sul contorno stesso (centro in X, punto più basso a quota 0): una forma che non riempie il
+  // rettangolo d'ingombro (es. un cerchio in una scheda non quadrata) poggia comunque col suo punto più basso.
+  const [bx0, , bx1, by1] = boundsOf(pts);
+  const P = pts.map(([x, y]): [number, number] => [x - (bx0 + bx1) / 2, by1 - y]);
+  const n = P.length;
+  const hitsX = (x: number): number[] => {
+    const ys: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = P[i]!;
+      const b = P[(i + 1) % n]!;
+      if ((a[0] <= x && b[0] > x) || (b[0] <= x && a[0] > x)) ys.push(a[1] + ((x - a[0]) / (b[0] - a[0])) * (b[1] - a[1]));
+    }
+    return ys.sort((u, v) => u - v);
+  };
+  const hitsY = (y: number): number[] => {
+    const xs: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = P[i]!;
+      const b = P[(i + 1) % n]!;
+      if ((a[1] <= y && b[1] > y) || (b[1] <= y && a[1] > y)) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    return xs.sort((u, v) => u - v);
+  };
+  let a2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = P[i]!;
+    const b = P[(i + 1) % n]!;
+    const cr = a[0] * b[1] - b[0] * a[1];
+    a2 += cr;
+    cx += (a[0] + b[0]) * cr;
+    cy += (a[1] + b[1]) * cr;
+  }
+  const area = Math.abs(a2) / 2;
+  const centroid = Math.abs(a2) > 1e-9 ? { x: cx / (3 * a2), y: cy / (3 * a2) } : { x: 0, y: h / 2 };
+  return {
+    width: w,
+    height: h,
+    bottomAt: (x) => {
+      const ys = hitsX(x);
+      return ys.length >= 2 ? ys[0]! : null;
+    },
+    topAt: (x) => {
+      const ys = hitsX(x);
+      return ys.length >= 2 ? ys[ys.length - 1]! : null;
+    },
+    slice: (y) => {
+      const xs = hitsY(y);
+      const out: [number, number][] = [];
+      for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i]!, xs[i + 1]!]);
+      return out;
+    },
+    area,
+    centroid,
+  };
+}
+
+/** Quote utili della scheda sulla fascia x ∈ [x0, x1]: la più alta tra i fondi e la più bassa tra le cime (null se la scheda manca in qualche punto). */
+export function usableBand(profile: OutlineProfile, x0: number, x1: number, samples = 9): { bottom: number; top: number } | null {
+  let bottom = -Infinity;
+  let top = Infinity;
+  for (let i = 0; i < samples; i++) {
+    const x = x0 + ((x1 - x0) * i) / (samples - 1);
+    const b = profile.bottomAt(x);
+    const t = profile.topAt(x);
+    if (b === null || t === null) return null;
+    bottom = Math.max(bottom, b);
+    top = Math.min(top, t);
+  }
+  return top > bottom ? { bottom, top } : null;
 }

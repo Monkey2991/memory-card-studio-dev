@@ -132,6 +132,21 @@ export function connectedComponents(mesh: Mesh): number {
 }
 
 /**
+ * Elimina i triangoli con due vertici coincidenti dopo la saldatura (area nulla, nati da punti ripetuti
+ * nei contorni risolti). Il lato collassato si annulla da solo: nessuna crepa, adiacenze invariate.
+ */
+export function dropCollapsed(mesh: Mesh): Mesh {
+  const keep: number[] = [];
+  for (let i = 0; i < mesh.tri.length; i += 3) {
+    const a = mesh.tri[i]!;
+    const b = mesh.tri[i + 1]!;
+    const c = mesh.tri[i + 2]!;
+    if (a !== b && b !== c && a !== c) keep.push(a, b, c);
+  }
+  return keep.length === mesh.tri.length ? mesh : { pos: mesh.pos, tri: Uint32Array.from(keep) };
+}
+
+/**
  * Fonde le fette in una mesh chiusa nel sistema del supporto (X larghezza, Y alto, Z profondità).
  * Lancia se i profili non sono valorizzabili (vedi PolygonOpsError / ProfileError).
  */
@@ -161,8 +176,8 @@ export function fuseSlabs(slabs: readonly Slab[]): Mesh {
     for (const idx of m.tri) tri.push(idx + base);
     off += m.pos.length;
   }
-  const welded = weldVertices({ pos, tri: Uint32Array.from(tri) });
-  return swapToSupportAxes(repairTJunctions(welded));
+  const welded = dropCollapsed(weldVertices({ pos, tri: Uint32Array.from(tri) }));
+  return swapToSupportAxes(dropCollapsed(repairTJunctions(welded)));
 }
 
 export const fuseParts = (parts: readonly SupportPart[]): Mesh => {
