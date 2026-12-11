@@ -181,3 +181,22 @@ export function buildWallSlot(card: WallSlotCard, overrides?: Partial<WallSlotPa
     },
   };
 }
+
+/** Disposizione delle asole per disegnarle sulla card (anche se i parametri non sono validi) e problemi trovati. */
+export function slotLayout(card: WallSlotCard, overrides?: Partial<WallSlotParams>): {
+  centres: { x: number; y: number }[];
+  headR: number;
+  shankHalf: number;
+  slotLength: number;
+  issues: string[];
+} {
+  const p = resolveParams(WALL_SLOT_DEFAULTS, overrides);
+  const g = geometry(card, p);
+  let issues: string[] = [];
+  try {
+    issues = validateWallSlot(card, p);
+  } catch {
+    issues = ['Parametri delle asole non validi.'];
+  }
+  return { centres: g.xs.map((x, k) => ({ x, y: g.ys[k]! })), headR: g.headR, shankHalf: g.shankHalf, slotLength: p.slotLength, issues };
+}

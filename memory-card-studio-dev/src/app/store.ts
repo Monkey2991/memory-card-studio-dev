@@ -12,6 +12,8 @@ export interface UiState {
   viewMode: ViewMode;
   /** Supporto mostrato nella vista "in uso". */
   useSupport: SupportKind;
+  /** Ridimensionando con il mouse le proporzioni di icone e foto restano bloccate (come nel pannello). */
+  lockAspect: boolean;
 }
 
 export interface StoreSnapshot {
@@ -29,7 +31,7 @@ const snapshotOf = (doc: Doc): string => JSON.stringify(doc);
 
 export class Store {
   private doc: Doc;
-  private ui: UiState = { selectedId: null, viewMode: 'card', useSupport: 'tavolo' };
+  private ui: UiState = { selectedId: null, viewMode: 'card', useSupport: 'tavolo', lockAspect: true };
   private saved: string;
   private past: Doc[] = [];
   private future: Doc[] = [];

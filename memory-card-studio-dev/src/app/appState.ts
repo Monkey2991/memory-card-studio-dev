@@ -140,6 +140,15 @@ export function setCard(doc: Doc, patch: Partial<CardSettings>): Doc {
   if ('width' in patch || 'height' in patch) {
     next.preset = CARD_PRESETS.find((p) => p.w === next.width && p.h === next.height)?.id ?? 'custom';
   }
+  const resized = next.width !== c.width || next.height !== c.height || next.shape !== c.shape;
+  const wall = doc.supports.parete;
+  const hasSlotPos = ['slot1X', 'slot1Y', 'slot2X', 'slot2Y'].some((k) => k in wall.params);
+  if (resized && hasSlotPos) {
+    // Cambio di formato: le asole tornano alla posizione automatica (proporzionata alla nuova card).
+    const params = { ...wall.params };
+    for (const k of ['slot1X', 'slot1Y', 'slot2X', 'slot2Y']) delete params[k];
+    return { ...doc, design: { ...doc.design, card: next }, supports: { ...doc.supports, parete: { ...wall, params } } };
+  }
   return { ...doc, design: { ...doc.design, card: next } };
 }
 

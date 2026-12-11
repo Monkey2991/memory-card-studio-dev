@@ -10,6 +10,9 @@ import type { CardShape, DesignElement, EdgeMode, FrameStyle, IconElement, Mode,
 import type { SupportKind } from '../geometry/supports/common.ts';
 import { AreaField, ColorField, NumberField, Section, SelectField, Segmented, TextField, Toggle } from './controls.tsx';
 import { downloadFile, store } from './runtime.ts';
+import { elementSize } from '../geometry/model.ts';
+import type { TextPathProvider } from '../geometry/textToPath.ts';
+import { round1 } from './transform.ts';
 
 const SHAPES: { value: CardShape; label: string }[] = [
   { value: 'rettangolo', label: 'Rettangolo' },
@@ -167,7 +170,7 @@ export function ElementList({ doc, selectedId, onAddIcon, onAddPhoto }: { doc: D
 // ---------------------------------------------------------------------------------------------
 // Proprietà dell'elemento
 
-export function ElementPanel({ doc, selectedId, onReplaceImage }: { doc: Doc; selectedId: string | null; onReplaceImage: (id: string) => void }) {
+export function ElementPanel({ doc, selectedId, lockAspect, textPath, onReplaceImage }: { doc: Doc; selectedId: string | null; lockAspect: boolean; textPath: TextPathProvider | null; onReplaceImage: (id: string) => void }) {
   const el = doc.design.elements.find((e) => e.id === selectedId);
   if (!el) return <div className="panel-body" data-testid="panel-element"><p className="empty">Seleziona un elemento dall'elenco per modificarne le proprietà.</p></div>;
   const set = (patch: Partial<DesignElement> & Record<string, unknown>, key?: string) => act((d) => updateElement(d, el.id, patch), key ? `${el.id}:${key}` : undefined);
@@ -188,19 +191,32 @@ export function ElementPanel({ doc, selectedId, onReplaceImage }: { doc: Doc; se
         </div>
       ) : null}
       {el.type === 'text' ? <TextProps el={el} set={set} /> : null}
-      {el.type === 'icon' ? (
+      {el.type === 'text' ? <TextSize el={el} textPath={textPath} set={set} /> : (
         <Section title="Dimensione">
-          <NumberField label="Larghezza" unit="mm" value={el.width} min={2} max={180} step={0.5} testId="el-width" onChange={(v) => set({ width: v, height: v / aspect }, 'size')} />
-          <NumberField label="Altezza" unit="mm" value={el.height} min={2} max={180} step={0.5} testId="el-height" onChange={(v) => set({ height: v, width: v * aspect }, 'size')} />
-          <SelectField label="Riempimento" value={(el as IconElement).fillRule} options={[{ value: 'nonzero', label: 'Normale' }, { value: 'evenodd', label: 'Pari-dispari (forma con fori)' }]} onChange={(v) => set({ fillRule: v })} />
+          <Toggle label="Mantieni le proporzioni" checked={lockAspect} onChange={(v) => store.setUi({ lockAspect: v })} />
+          <NumberField label="Larghezza" unit="mm" value={el.width} min={2} max={250} step={0.5} testId="el-width" onChange={(v) => set(lockAspect ? { width: v, height: round1(v / aspect) } : { width: v }, 'size')} />
+          <NumberField label="Altezza" unit="mm" value={el.height} min={2} max={250} step={0.5} testId="el-height" onChange={(v) => set(lockAspect ? { height: v, width: round1(v * aspect) } : { height: v }, 'size')} />
+          {el.type === 'icon' ? <SelectField label="Riempimento" value={el.fillRule} options={[{ value: 'nonzero', label: 'Normale' }, { value: 'evenodd', label: 'Pari-dispari (forma con fori)' }]} onChange={(v) => set({ fillRule: v })} /> : null}
         </Section>
-      ) : null}
+      )}
       <Section title="Posizione" hint="Coordinate del centro dall'angolo in alto a sinistra della card.">
         <NumberField label="X" unit="mm" value={el.x} min={-50} max={250} step={0.5} testId="el-x" onChange={(v) => set({ x: v }, 'x')} />
         <NumberField label="Y" unit="mm" value={el.y} min={-50} max={250} step={0.5} testId="el-y" onChange={(v) => set({ y: v }, 'y')} />
         <NumberField label="Rotazione" unit="°" value={el.rotation} min={-360} max={360} step={1} onChange={(v) => set({ rotation: v }, 'rot')} />
       </Section>
     </div>
+  );
+}
+
+/** Il testo ha larghezza e altezza determinate dal carattere: modificarle ne scala la dimensione in modo proporzionale. */
+function TextSize({ el, textPath, set }: { el: TextElement; textPath: TextPathProvider | null; set: (p: Partial<DesignElement> & Record<string, unknown>, key?: string) => void }) {
+  const size = elementSize(el, textPath ?? (() => null));
+  const scale = (k: number) => set({ fontSize: Math.max(2, Math.min(60, round1(el.fontSize * k))) }, 'fs');
+  return (
+    <Section title="Ingombro" hint="Il testo si ridimensiona in proporzione: larghezza e altezza seguono la dimensione del carattere.">
+      <NumberField label="Larghezza" unit="mm" value={round1(size.w)} min={1} max={400} step={0.5} testId="el-width" onChange={(v) => size.w > 0 && scale(v / size.w)} />
+      <NumberField label="Altezza" unit="mm" value={round1(size.h)} min={1} max={400} step={0.5} testId="el-height" onChange={(v) => size.h > 0 && scale(v / size.h)} />
+    </Section>
   );
 }
 
@@ -265,6 +281,12 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
                 </div>
               ) : null;
             })() : null}
+            {kind === 'parete' && s.enabled ? (
+              <div className="tools" data-testid="wall-slot-tools">
+                <small>Trascina le asole (cerchi azzurri numerati) sulla card, oppure imposta X e Y nei parametri. Le asole sono sul retro: X è misurata come si vede dal fronte.</small>
+                <button type="button" className="btn small" data-testid="wall-reset-slots" disabled={!['slot1X', 'slot1Y', 'slot2X', 'slot2Y'].some((k) => k in s.params)} onClick={() => act((d) => ['slot1X', 'slot1Y', 'slot2X', 'slot2Y'].reduce((acc, k) => setSupportParam(acc, 'parete', k, null), d))}>Riposiziona automaticamente</button>
+              </div>
+            ) : null}
             {s.enabled && fitChecks.length > 0 ? (
               <ul className="mini-checks">
                 {fitChecks.map((c) => (

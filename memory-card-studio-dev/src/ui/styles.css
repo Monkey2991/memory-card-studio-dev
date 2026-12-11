@@ -175,3 +175,9 @@ input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var
   .preview-sheet { inset: 0; z-index: 30; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Maniglie dell'editor 2D (Fase 8) */
+.card-wrap { position: relative; margin: auto; flex: none; }
+.card-wrap .card-holder { margin: 0; }
+.card-overlay { position: absolute; inset: 0; overflow: visible; }
+.card-overlay text { font-size: 3px; text-anchor: middle; font-weight: 700; }

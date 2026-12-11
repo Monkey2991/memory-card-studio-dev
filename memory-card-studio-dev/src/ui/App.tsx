@@ -128,6 +128,12 @@ export function App() {
       } else if (mod && e.key.toLowerCase() === 'y' && !typing) {
         e.preventDefault();
         store.redo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !mod) {
+        const id = store.snapshot.ui.selectedId;
+        if (id) {
+          e.preventDefault();
+          store.update((d) => removeElement(d, id));
+        }
       }
     };
     window.addEventListener('keydown', h as unknown as EventListener);
@@ -194,7 +200,7 @@ export function App() {
   const sel = doc.design.elements.find((e) => e.id === ui.selectedId) ?? null;
   const replaceImage = (id: string) => { setPhotoTarget(id); setDialog('photo'); };
   const selectedPanel = (type: 'text' | 'icon' | 'image') => (sel && sel.type === type
-    ? <ElementPanel doc={doc} selectedId={ui.selectedId} onReplaceImage={replaceImage} />
+    ? <ElementPanel doc={doc} selectedId={ui.selectedId} lockAspect={ui.lockAspect} textPath={fonts?.textPath ?? null} onReplaceImage={replaceImage} />
     : null);
   const inEditor = screen === 'editor';
 
@@ -278,7 +284,7 @@ export function App() {
           ))}
         </nav>
         <section className="center" aria-label="Card">
-          <Canvas2D doc={doc} textPath={fonts?.textPath ?? null} selectedId={ui.selectedId} onPlaceholder={replaceImage} />
+          <Canvas2D doc={doc} textPath={fonts?.textPath ?? null} selectedId={ui.selectedId} lockAspect={ui.lockAspect} onPlaceholder={replaceImage} />
           <div className={`statusbar ${ev ? (ev.canExport ? 'ok' : 'bad') : ''}`} data-testid="statusbar" role="status">
             {ev ? ev.summary : 'Calcolo del modello…'}
           </div>
