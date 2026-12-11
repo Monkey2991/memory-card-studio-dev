@@ -11,7 +11,7 @@ import { IDENTITY_BASIS, transformMesh } from '../geometry/meshTools.ts';
 import { placeCardInSupport } from '../geometry/supports/assembly.ts';
 import { BED_SIZE, type SupportKind } from '../geometry/supports/common.ts';
 import { ORIENTATION_BASIS, layoutOnBed } from '../geometry/supports/components.ts';
-import { partToMesh } from '../geometry/supports/components.ts';
+import { supportSolids } from '../geometry/supports/components.ts';
 import type { TextPathProvider } from '../geometry/textToPath.ts';
 import { buildPlateParts, type ModelZipInput } from '../export/modelExport.ts';
 import { type Doc, SUPPORT_KINDS, SUPPORT_LABELS } from './appState.ts';
@@ -58,7 +58,8 @@ const sceneOf = (items: ViewItem[], bed: boolean): ViewScene => ({ items, bounds
 
 function usoScene(solid: CardSolid, s: PlannedSupport): ViewScene {
   const basis = ORIENTATION_BASIS['in-uso'];
-  const rotated = s.model.parts.map((p) => transformMesh(partToMesh(p), basis));
+  const solids = supportSolids(s.model).sources;
+  const rotated = solids.map((p) => transformMesh(p.mesh, basis));
   const b = bounds(rotated);
   const off: [number, number, number] = [-b[0], -b[1], -b[2]];
   const items: ViewItem[] = [];
@@ -66,7 +67,7 @@ function usoScene(solid: CardSolid, s: PlannedSupport): ViewScene {
   for (const p of placed.parts) {
     items.push({ id: `card/${p.id}`, label: p.name, color: p.color, group: 'card', role: p.role, mesh: transformMesh(p.mesh, basis, off) });
   }
-  s.model.parts.forEach((part, i) => {
+  solids.forEach((part, i) => {
     items.push({ id: `${s.kind}/${part.id}`, label: `${SUPPORT_LABELS[s.kind]} – ${part.name}`, color: s.components.parts[i]!.color, group: 'supporto', role: part.id, mesh: transformMesh(rotated[i]!, IDENTITY_BASIS, off) });
   });
   return sceneOf(items, false);

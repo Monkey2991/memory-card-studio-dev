@@ -136,20 +136,10 @@ function boxOverlapVolume(a: Bounds6, b: Bounds6): number {
 }
 
 /**
- * Converte un supporto in parti stampabili. Lancia `Error` se il colore o l'orientamento non sono
- * validi, `ProfileError` se un profilo non è triangolabile.
+ * Solidi del supporto nel sistema del supporto. Fase 8: se tutte le parti sono profili laterali si
+ * fondono in UN solo solido chiuso; se la fusione non riesce si ricade sulle shell separate.
  */
-export function buildSupportComponents(model: SupportModel, options: ComponentOptions): SupportComponents {
-  if (typeof options?.color !== 'string' || !HEX_COLOR.test(options.color)) {
-    throw new Error(`Colore del supporto non valido (${String(options?.color)}): serve un valore esplicito "#RRGGBB".`);
-  }
-  const orientation = options.orientation ?? DEFAULT_ORIENTATION[model.kind];
-  const basis = ORIENTATION_BASIS[orientation];
-  if (!basis) throw new Error(`Orientamento di stampa sconosciuto: ${String(orientation)}.`);
-  if (model.parts.length === 0) throw new Error('Il supporto non ha parti.');
-
-  // Fase 8: se tutte le parti sono profili laterali si fondono in UN solo solido chiuso (nessuna
-  // sovrapposizione residua). Se la fusione non riesce si ricade sulle shell separate, dichiarandolo.
+export function supportSolids(model: SupportModel): { sources: { id: string; name: string; mesh: Mesh }[]; fusedMesh: Mesh | null; fuseFailure: string | null } {
   let fusedMesh: Mesh | null = null;
   let fuseFailure: string | null = null;
   if (model.parts.length > 1 && model.parts.every((p) => p.plane === 'laterale')) {
@@ -163,6 +153,23 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     }
   }
   const sources = fusedMesh ? [{ id: model.kind, name: `Supporto ${model.kind}`, mesh: fusedMesh }] : model.parts.map((p) => ({ id: p.id, name: p.name, mesh: partToMesh(p) }));
+  return { sources, fusedMesh, fuseFailure };
+}
+
+/**
+ * Converte un supporto in parti stampabili. Lancia `Error` se il colore o l'orientamento non sono
+ * validi, `ProfileError` se un profilo non è triangolabile.
+ */
+export function buildSupportComponents(model: SupportModel, options: ComponentOptions): SupportComponents {
+  if (typeof options?.color !== 'string' || !HEX_COLOR.test(options.color)) {
+    throw new Error(`Colore del supporto non valido (${String(options?.color)}): serve un valore esplicito "#RRGGBB".`);
+  }
+  const orientation = options.orientation ?? DEFAULT_ORIENTATION[model.kind];
+  const basis = ORIENTATION_BASIS[orientation];
+  if (!basis) throw new Error(`Orientamento di stampa sconosciuto: ${String(orientation)}.`);
+  if (model.parts.length === 0) throw new Error('Il supporto non ha parti.');
+
+  const { sources, fusedMesh, fuseFailure } = supportSolids(model);
   const rotated = sources.map((p) => transformMesh(p.mesh, basis));
   const all = rotated.map(meshBounds);
   const min: Vec3 = [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.min(...all.map((b) => b[2]))];
