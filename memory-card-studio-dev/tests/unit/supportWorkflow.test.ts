@@ -47,11 +47,15 @@ test('planSupport con i valori iniziali: tavolo e cavalletto si generano e super
   }
 });
 
-test('planSupport: avviso di unione (parti sovrapposte) per tavolo e cavalletto', () => {
+test('planSupport: unione reale: un solo solido per tavolo e cavalletto', () => {
   for (const k of PIECES) {
     const r = planSupport(req(k));
     assert.ok(r.ok);
-    if (r.ok) assert.ok(r.readiness.checks.find((c) => c.id === 'unione')!.detail.includes('sovrappongono'), k);
+    if (r.ok) {
+      const u = r.readiness.checks.find((c) => c.id === 'unione')!;
+      assert.equal(u.status, 'ok', k);
+      assert.ok(u.detail.includes('1 componente'), k);
+    }
   }
 });
 
@@ -136,10 +140,10 @@ test('integrazione: richiesta → piano → ZIP; i file riletti corrispondono ai
   });
   const out = await exportSupportZip(supports, { date: '2026-12-03' });
   assert.equal(out.files.filter((f) => f.endsWith('.3mf')).length, 3, '1 per supporto + piatto');
-  assert.equal(out.files.filter((f) => f.endsWith('.stl')).length, 5, 'tavolo 2 parti + cavalletto 3 parti');
+  assert.equal(out.files.filter((f) => f.endsWith('.stl')).length, 2, 'tavolo e cavalletto: un solo STL fuso ciascuno');
 });
 
-test('scena di anteprima: card e tre supporti sul piatto, dentro il piatto, senza sovrapposizioni, mesh valide', () => {
+test('scena di anteprima: card e supporti fusi sul piatto, dentro il piatto, senza sovrapposizioni, mesh valide', () => {
   const supports = PIECES.map((k) => {
     const r = planSupport(req(k));
     return { name: k, components: (r as Extract<typeof r, { ok: true }>).components };
@@ -147,7 +151,7 @@ test('scena di anteprima: card e tre supporti sul piatto, dentro il piatto, senz
   const scene = buildBedScene({ card: { name: 'Card', dims: card, color: '#ffffff' }, supports });
   assert.equal(scene.fits, true);
   assert.equal(scene.items.filter((i) => i.kind === 'card').length, 1);
-  assert.equal(scene.items.filter((i) => i.kind === 'supporto').length, 5);
+  assert.equal(scene.items.filter((i) => i.kind === 'supporto').length, 2);
   for (const it of scene.items) {
     const r = validateMesh(it.mesh);
     assert.ok(r.watertight && r.volume > 0, it.id);

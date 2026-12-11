@@ -97,9 +97,9 @@ export const SUPPORT_PARAMS: Readonly<Record<SupportKind, readonly ParamSpec[]>>
 
 /** Parti che devono esistere in ogni supporto (identificativi dei moduli geometrici). */
 export const EXPECTED_PART_IDS: Readonly<Record<SupportKind, readonly string[]>> = {
-  tavolo: ['base', 'schienale'],
+  tavolo: ['tavolo'],
   parete: [],
-  cavalletto: ['piedistallo', 'schienale', 'ritegno'],
+  cavalletto: ['cavalletto'],
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -155,15 +155,15 @@ export function checkExport(c: SupportComponents): ExportReadiness {
   const fits = w <= BED_SIZE && d <= BED_SIZE && h <= BED_SIZE;
   add('piatto', 'Ingombro sul piatto', fits ? 'ok' : 'errore', `${mm(w)} × ${mm(d)} × ${mm(h)} mm (piatto ${BED_SIZE} × ${BED_SIZE} mm, altezza massima ${BED_SIZE} mm).`);
 
-  if (c.relation === 'singola') add('unione', 'Unione delle parti', 'ok', 'Un solo pezzo.');
-  else {
+  // Unione: si misura sulla mesh esportata (componenti connesse per vertici condivisi), non si assume.
+  if (c.componentCount === 1 && c.parts.length === 1) {
+    add('unione', 'Unione delle parti', 'ok', c.fused ? 'Le parti del supporto sono fuse in un solo solido chiuso (1 componente connessa verificata sulla mesh).' : 'Un solo pezzo (1 componente connessa).');
+  } else {
     add(
       'unione',
       'Unione delle parti',
       'avviso',
-      c.relation === 'sovrapposte'
-        ? 'Le parti si sovrappongono e restano shell separate: nessuna unione booleana eseguita, la fusione è affidata allo slicer. Gli STL non formano un unico solido.'
-        : 'Le parti sono impilate a contatto e restano shell separate: nessuna unione booleana eseguita. Gli STL non formano un unico solido.',
+      `Il supporto resta in ${c.componentCount} componenti connesse (${c.parts.length} shell): non è un unico solido${c.relation === 'sovrapposte' ? ', le shell si sovrappongono' : ''}. Nessuna unione booleana riuscita.`,
     );
   }
   if (c.modelWarnings.length > 0) add('avvisi', 'Avvisi sul supporto', 'avviso', c.modelWarnings.join(' '));

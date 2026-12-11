@@ -113,19 +113,25 @@ test('il volume totale delle parti non dipende dall\'orientamento ed è la somma
   for (const kind of ['tavolo', 'parete', 'cavalletto'] as const) {
     const model = builders[kind](card(70, 100, 4));
     const c = buildSupportComponents(model, { color: COLOR });
-    near(c.volumeMm3, model.parts.reduce((s, p) => s + profileArea(p.profile) * p.extrude, 0), 1e-5);
+    const sum = model.parts.reduce((s, p) => s + profileArea(p.profile) * p.extrude, 0);
+    // Se le parti sono state fuse il volume è quello dell'unione (mai maggiore della somma, perché le sovrapposizioni contano una volta).
+    if (c.fused) assert.ok(c.volumeMm3 > 0 && c.volumeMm3 < sum, kind);
+    else near(c.volumeMm3, sum, 1e-5);
     near(c.volumeMm3, c.parts.reduce((s, p) => s + meshVolume(p.mesh), 0), 1e-9);
   }
 });
 
-test('relazione tra le parti: tavolo e cavalletto sovrapposte, parete (vecchio modulo) a contatto', () => {
-  assert.equal(buildSupportComponents(buildTableStand(card()), { color: COLOR }).relation, 'sovrapposte');
+test('relazione tra le parti: tavolo e cavalletto fusi in un solo solido, parete (vecchio modulo) a contatto', () => {
+  const table = buildSupportComponents(buildTableStand(card()), { color: COLOR });
+  assert.equal(table.relation, 'singola');
+  assert.ok(table.fused && table.parts.length === 1 && table.componentCount === 1 && table.valid);
   const wall = buildSupportComponents(buildWallMount(card()), { color: COLOR });
   assert.equal(wall.relation, 'a-contatto');
   assert.ok(wall.warnings.some((w) => w.includes('impilate')));
   const easel = buildSupportComponents(buildEasel(card()), { color: COLOR });
-  assert.equal(easel.relation, 'sovrapposte');
-  assert.ok(easel.warnings.some((w) => w.includes('sovrappongono')));
+  assert.equal(easel.relation, 'singola');
+  assert.ok(easel.fused && easel.parts.length === 1 && easel.componentCount === 1 && easel.valid);
+  assert.ok(!easel.warnings.some((w) => w.includes('sovrappongono')));
 });
 
 test('colore: obbligatorio ed esplicito, nessun valore predefinito', () => {

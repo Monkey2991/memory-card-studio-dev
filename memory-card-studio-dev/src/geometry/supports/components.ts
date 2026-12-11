@@ -23,6 +23,7 @@ import { extrudeProfile } from '../extrude.ts';
 import type { Mesh } from '../mesh.ts';
 import { type Basis, type MeshReport, type Vec3, transformMesh, validateMesh } from '../meshTools.ts';
 import { BED_SIZE, type SupportKind, type SupportModel, type SupportPart } from './common.ts';
+import { connectedComponents, fuseParts } from './fuse.ts';
 
 export type PrintOrientation = 'in-uso' | 'di-fianco';
 
@@ -103,6 +104,10 @@ export interface SupportComponents {
   volumeMm3: number;
   triangles: number;
   relation: PartRelation;
+  /** Vero se le parti del modello sono state fuse in un unico solido. */
+  fused: boolean;
+  /** Componenti connesse reali (per vertici condivisi) sommate su tutte le parti esportate. */
+  componentCount: number;
   /** Vero se tutte le parti sono shell chiuse e senza triangoli degeneri. */
   valid: boolean;
   /** Tutte le avvertenze: quelle del modello geometrico più quelle della conversione. */
@@ -143,12 +148,27 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
   if (!basis) throw new Error(`Orientamento di stampa sconosciuto: ${String(orientation)}.`);
   if (model.parts.length === 0) throw new Error('Il supporto non ha parti.');
 
-  const rotated = model.parts.map((p) => transformMesh(partToMesh(p), basis));
+  // Fase 8: se tutte le parti sono profili laterali si fondono in UN solo solido chiuso (nessuna
+  // sovrapposizione residua). Se la fusione non riesce si ricade sulle shell separate, dichiarandolo.
+  let fusedMesh: Mesh | null = null;
+  let fuseFailure: string | null = null;
+  if (model.parts.length > 1 && model.parts.every((p) => p.plane === 'laterale')) {
+    try {
+      const m = fuseParts(model.parts);
+      const r = validateMesh(m);
+      if (r.watertight && r.nonManifoldEdges === 0 && r.degenerate === 0 && r.volume > 0 && connectedComponents(m) === 1) fusedMesh = m;
+      else fuseFailure = 'La fusione delle parti non ha prodotto un solido chiuso e unico.';
+    } catch (e) {
+      fuseFailure = `Fusione delle parti non riuscita: ${(e as Error).message}`;
+    }
+  }
+  const sources = fusedMesh ? [{ id: model.kind, name: `Supporto ${model.kind}`, mesh: fusedMesh }] : model.parts.map((p) => ({ id: p.id, name: p.name, mesh: partToMesh(p) }));
+  const rotated = sources.map((p) => transformMesh(p.mesh, basis));
   const all = rotated.map(meshBounds);
   const min: Vec3 = [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.min(...all.map((b) => b[2]))];
   const parts: PrintPart[] = rotated.map((m, i) => {
     const mesh = transformMesh(m, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [-min[0], -min[1], -min[2]]);
-    const src = model.parts[i]!;
+    const src = sources[i]!;
     return { id: src.id, name: src.name, color: options.color, mesh, bounds: meshBounds(mesh), report: validateMesh(mesh) };
   });
 
@@ -158,6 +178,7 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     Math.max(...parts.map((p) => p.bounds[5])),
   ];
   let relation: PartRelation = parts.length === 1 ? 'singola' : 'a-contatto';
+  const components = parts.map((p) => connectedComponents(p.mesh));
   for (let i = 0; i < parts.length && relation !== 'sovrapposte'; i++) {
     for (let j = i + 1; j < parts.length; j++) {
       if (boxOverlapVolume(parts[i]!.bounds, parts[j]!.bounds) > 0) {
@@ -168,6 +189,7 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
   }
   const valid = parts.every((p) => p.report.finite && p.report.watertight && p.report.nonManifoldEdges === 0 && p.report.degenerate === 0 && p.report.volume > 0);
   const warnings: string[] = [...model.warnings];
+  if (fuseFailure) warnings.push(fuseFailure);
   if (!valid) warnings.push('Almeno una parte non è una shell chiusa e valida: non esportare senza controllare.');
   if (relation === 'sovrapposte') {
     warnings.push('Le parti del supporto si sovrappongono: restano shell separate e vanno unite dallo slicer (nessuna unione booleana eseguita).');
@@ -184,7 +206,7 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     `Ingombro: ${size.map((v) => v.toFixed(1)).join(' × ')} mm (X × Y × Z di stampa).`,
     ...parts.map((p) => `Parte "${p.name}": ${p.report.triangles} triangoli, ${p.report.volume.toFixed(1)} mm³.`),
   ];
-  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, valid, warnings, modelWarnings: [...model.warnings], info };
+  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, fused: fusedMesh !== null, componentCount: components.reduce((a, b) => a + b, 0), valid, warnings, modelWarnings: [...model.warnings], info };
 }
 
 // ---------------------------------------------------------------------------------------------
