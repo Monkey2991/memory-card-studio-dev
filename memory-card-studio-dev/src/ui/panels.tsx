@@ -202,7 +202,7 @@ export function ElementPanel({ doc, selectedId, lockAspect, textPath, onReplaceI
       <Section title="Posizione" hint="Coordinate del centro dall'angolo in alto a sinistra della card.">
         <NumberField label="X" unit="mm" value={el.x} min={-50} max={250} step={0.5} testId="el-x" onChange={(v) => set({ x: v }, 'x')} />
         <NumberField label="Y" unit="mm" value={el.y} min={-50} max={250} step={0.5} testId="el-y" onChange={(v) => set({ y: v }, 'y')} />
-        <NumberField label="Rotazione" unit="°" value={el.rotation} min={-360} max={360} step={1} onChange={(v) => set({ rotation: v }, 'rot')} />
+        <NumberField label="Rotazione" unit="°" value={el.rotation} min={-360} max={360} step={1} testId="el-rotation" onChange={(v) => set({ rotation: v }, 'rot')} />
       </Section>
     </div>
   );
@@ -248,7 +248,7 @@ function ParamField({ kind, spec, doc }: { kind: SupportKind; spec: ParamSpec; d
   return (
     <div className="param">
       <NumberField label={spec.label} unit={spec.unit} value={typeof value === 'number' ? value : 0} min={0} step={step} disabled={isAuto} testId={`sp-${kind}-${spec.key}`} onChange={setP} />
-      {spec.allowAuto ? <Toggle label="Automatico" checked={isAuto} onChange={(v) => setP(v ? 'auto' : typeof spec.default === 'number' ? spec.default : 10)} /> : null}
+      {spec.allowAuto ? <Toggle label="Automatico" checked={isAuto} testId={`sp-${kind}-${spec.key}-auto`} onChange={(v) => setP(v ? 'auto' : typeof spec.default === 'number' ? spec.default : 10)} /> : null}
     </div>
   );
 }

@@ -52,7 +52,7 @@ async function t(name, fn, opts = {}) {
     console.log(`ok   ${name}`);
   } catch (e) {
     results.push([name, false]);
-    console.log(`FAIL ${name}\n     ${String(e.message ?? e).split('\n').slice(0, 6).join('\n     ')}`);
+    console.log(`FAIL ${name}\n     ${String(e.stack ?? e).split('\n').slice(0, 6).join('\n     ')}`);
   } finally { await ctx.close(); }
 }
 
@@ -149,11 +149,184 @@ await t('card 2D: un clic seleziona l\'elemento, il trascinamento lo sposta, ann
   assert.ok(Math.abs(back.x - box.x) < 3 && Math.abs(back.y - box.y) < 3, 'annulla riporta la posizione');
 });
 
+const svgFile = (body, vb = '0 0 100 100') => ({ name: 'prova.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${body}</svg>`) });
+
+/** Seleziona con un clic l'elemento n-esimo e restituisce il suo id. */
+async function selectEl(page, n) {
+  await page.waitForTimeout(300);
+  let target;
+  if (typeof n === 'string') target = page.locator(`[data-el-id="${n}"]`).first();
+  else {
+    // n-esimo elemento che ha davvero un riquadro visibile
+    const all = page.locator('[data-el-id]');
+    let k = 0;
+    for (let i = 0; i < await all.count(); i++) {
+      const bb = await all.nth(i).boundingBox();
+      if (bb && bb.width > 2 && bb.height > 2 && k++ === n) { target = all.nth(i); break; }
+    }
+  }
+  assert.ok(target, `elemento ${n} non trovato`);
+  const id = await target.getAttribute('data-el-id');
+  const b = await target.boundingBox();
+  assert.ok(b, `elemento ${n} senza riquadro`);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('handles').waitFor();
+  return id;
+}
+const numVal = async (page, tid) => Number(await page.getByTestId(tid).inputValue());
+/** Centro e larghezza (px, tra le maniglie nw e ne) dell'elemento selezionato. */
+async function selGeom(page) {
+  const c = async (n) => { const b = await page.getByTestId(`handle-${n}`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const [nw, ne, se] = [await c('nw'), await c('ne'), await c('se')];
+  return { cx: (nw[0] + se[0]) / 2, cy: (nw[1] + se[1]) / 2, w: Math.hypot(ne[0] - nw[0], ne[1] - nw[1]) };
+}
+async function dragHandle(page, tid, dx, dy) {
+  const hb = await page.getByTestId(tid).boundingBox();
+  const x = hb.x + hb.width / 2, y = hb.y + hb.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 6 });
+  await page.mouse.up();
+}
+/** Inserisce una forma SVG semplice (rettangolo 2:1) e la lascia selezionata. */
+async function addSvgShape(page) {
+  await page.getByTestId('tab-icone').click();
+  await page.getByTestId('add-icon').click();
+  await page.getByTestId('svg-file').setInputFiles(svgFile('<path d="M0,0H100V50H0Z"/>'));
+  await page.getByTestId('dialog-svg-preview').waitFor();
+  await page.getByTestId('svg-confirm').click();
+  await page.getByTestId('handles').waitFor();
+  await ready(page);
+}
+
+await t('mouse: le maniglie ridimensionano e i numeri del pannello si aggiornano subito (larghezza e altezza separate)', async (page) => {
+  await addSvgShape(page);
+  const lock = page.getByLabel('Mantieni le proporzioni');
+  if (await lock.isChecked()) await lock.uncheck();
+  const w0 = await numVal(page, 'el-width');
+  const h0 = await numVal(page, 'el-height');
+  await dragHandle(page, 'handle-e', 40, 0);
+  const w1 = await numVal(page, 'el-width');
+  const h1 = await numVal(page, 'el-height');
+  assert.ok(w1 > w0 + 1, `larghezza aumentata (${w0} → ${w1})`);
+  assert.equal(h1, h0, 'altezza invariata');
+  await dragHandle(page, 'handle-s', 0, 30);
+  assert.ok((await numVal(page, 'el-height')) > h0 + 1, 'altezza aumentata separatamente');
+  assert.equal(await numVal(page, 'el-width'), w1, 'larghezza invariata');
+  // Proporzioni bloccate: un angolo mantiene il rapporto.
+  await lock.check();
+  const a = (await numVal(page, 'el-width')) / (await numVal(page, 'el-height'));
+  await dragHandle(page, 'handle-se', 25, 25);
+  const b = (await numVal(page, 'el-width')) / (await numVal(page, 'el-height'));
+  assert.ok(Math.abs(a - b) / a < 0.03, `proporzioni mantenute (${a.toFixed(3)} ≈ ${b.toFixed(3)})`);
+  // Numeri → card: il riquadro di selezione segue il valore digitato.
+  await lock.uncheck();
+  await page.getByTestId('el-width').fill('30');
+  await page.getByTestId('el-width').blur();
+  await page.waitForTimeout(150);
+  const sb = await selGeom(page);
+  const cardB = await page.locator('.card-holder').boundingBox();
+  const cardW = Number((await page.getByTestId('size-badge').textContent()).split('×')[0]);
+  const wMm = ((sb.w / cardB.width) * cardW);
+  assert.ok(Math.abs(wMm - 31.6) < 2.5, `larghezza sulla card ≈ 30 mm + margine (${wMm.toFixed(1)})`);
+  await page.getByTestId('btn-undo').click();
+});
+
+await t('mouse: la maniglia di rotazione ruota e il pannello mostra i gradi; X/Y numerici spostano l\'elemento', async (page) => {
+  const id = await selectEl(page, 2);
+  const before = await selGeom(page);
+  const hb = await page.getByTestId('handle-rotate').boundingBox();
+  const cb = await selGeom(page);
+  const cx = cb.cx, cy = cb.cy;
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cx + 120, cy, { steps: 8 }); // a destra del centro = 90°
+  await page.mouse.up();
+  const rot = page.getByTestId('el-rotation');
+  const v = Number(await rot.inputValue());
+  assert.ok(Math.abs(v - 90) <= 2, `rotazione ≈ 90° (${v})`);
+  await page.getByTestId('el-x').fill('20');
+  await page.getByTestId('el-x').blur();
+  await page.getByTestId('el-y').fill('30');
+  await page.getByTestId('el-y').blur();
+  await page.waitForTimeout(150);
+  const cardB = await page.locator('.card-holder').boundingBox();
+  const cardW = Number((await page.getByTestId('size-badge').textContent()).split('×')[0]);
+  const sb = await selGeom(page);
+  const xMm = ((sb.cx - cardB.x) / cardB.width) * cardW;
+  assert.ok(Math.abs(xMm - 20) < 1.5, `centro X ≈ 20 mm (${xMm.toFixed(1)})`);
+  assert.notEqual(before.cx, sb.cx);
+});
+
+await t('mouse: Canc elimina l\'elemento selezionato, annulla lo ripristina; anche il pulsante Elimina', async (page) => {
+  const n0 = await page.locator('[data-el-id]').count();
+  const id = await selectEl(page, 2);
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator(`[data-el-id="${id}"]`).count(), 0, 'elemento rimosso');
+  assert.equal(await page.getByTestId('handles').count(), 0, 'nessuna maniglia senza selezione');
+  await page.getByTestId('btn-undo').click();
+  assert.equal(await page.locator('[data-el-id]').count(), n0, 'annulla ripristina');
+  await selectEl(page, id);
+  await page.getByTestId('tab-livelli').click();
+  await page.getByTestId('el-del').click();
+  assert.equal(await page.locator('[data-el-id]').count(), n0 - 1);
+});
+
+await t('mouse: il testo si ridimensiona in proporzione con le maniglie (cambia la dimensione del carattere)', async (page) => {
+  await page.getByTestId('tab-testo').click();
+  await page.getByTestId('add-text').click().catch(() => {});
+  await page.getByTestId('handles').waitFor();
+  const fs0 = await numVal(page, 'el-fontsize');
+  await dragHandle(page, 'handle-se', 40, 20);
+  assert.ok((await numVal(page, 'el-fontsize')) > fs0, 'carattere più grande');
+});
+
+await t('mouse: le asole si trascinano sulla card, i numeri X/Y seguono, «Riposiziona» le riporta e un\'asola sul bordo blocca l\'export', async (page) => {
+  await page.getByTestId('tab-supporti').click();
+  await page.getByTestId('support-parete-enabled').check();
+  await page.getByTestId('wall-fix-base').click().catch(() => {});
+  await ready(page);
+  const g1 = page.getByTestId('slot-handle-1');
+  await g1.waitFor();
+  await page.getByTestId('support-parete').getByRole('button', { name: 'Parametri' }).click();
+  const hb = await g1.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2 - 25, hb.y + hb.height / 2 + 40, { steps: 6 });
+  await page.mouse.up();
+  const x1 = await numVal(page, 'sp-parete-slot1X');
+  const y1 = await numVal(page, 'sp-parete-slot1Y');
+  assert.ok(x1 > 0 && y1 > 0, `X/Y numeriche aggiornate (${x1}, ${y1})`);
+  await ready(page);
+  // Numeri → card: l'asola si muove.
+  await page.getByTestId('sp-parete-slot2X-auto').uncheck();
+  await page.getByTestId('sp-parete-slot2X').fill('60');
+  await page.getByTestId('sp-parete-slot2X').blur();
+  await page.waitForTimeout(200);
+  // Asola quasi sul bordo: non sicura, export bloccato con messaggio.
+  await page.getByTestId('sp-parete-slot1X').fill('2');
+  await page.getByTestId('sp-parete-slot1X').blur();
+  await ready(page);
+  await page.getByTestId('tab-verifiche').click();
+  await page.getByTestId('panel-checks').getByText(/troppo vicina al bordo/).first().waitFor({ timeout: 30000 });
+  await page.getByTestId('tab-esporta').click();
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), true, 'export bloccato con l\'asola fuori sicurezza');
+  await page.getByTestId('tab-supporti').click();
+  await page.getByTestId('wall-reset-slots').click();
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  await page.waitForTimeout(500);
+  await ready(page);
+  const why = await page.getByTestId('verdict').textContent().catch(() => '');
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), false, `dopo il riposizionamento torna esportabile (${why})`);
+});
+
 await t('zoom della card 2D', async (page) => {
-  const w0 = (await page.getByTestId('card-2d').boundingBox()).width;
+  const w0 = (await page.locator('.card-holder').boundingBox()).width;
   await page.getByTestId('zoom-in').click();
   await page.getByTestId('zoom-in').click();
-  const w1 = (await page.getByTestId('card-2d').boundingBox()).width;
+  const w1 = (await page.locator('.card-holder').boundingBox()).width;
   assert.ok(w1 > w0 * 1.3, `${w0} → ${w1}`);
   await page.getByTestId('zoom-fit').click();
   assert.match(await page.getByTestId('zoom-level').textContent(), /100%/);
@@ -352,7 +525,6 @@ await t('il segnaposto «Foto» di un modello si sostituisce con la propria imma
 
 // ---- Importazione SVG con anteprima --------------------------------------------------------------------------------------
 
-const svgFile = (body, vb = '0 0 100 100') => ({ name: 'prova.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${body}</svg>`) });
 
 await t('SVG: anteprima fedele (regioni, fori, misure) e conferma inserisce l\'elemento', async (page) => {
   await page.getByTestId('tab-livelli').click();
