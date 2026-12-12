@@ -160,7 +160,7 @@ export function Canvas2D({ doc, textPath, selectedId, lockAspect, onPlaceholder 
       }}>
         <div className="card-wrap" style={{ width: card.width * ppm, height: card.height * ppm }}>
           <div className="card-holder" ref={hold} style={{ width: '100%', height: '100%' }} dangerouslySetInnerHTML={{ __html: html }} />
-          <svg className="card-overlay" viewBox={`0 0 ${card.width} ${card.height}`} width="100%" height="100%" pointerEvents="none" data-testid="card-overlay">
+          <svg className="card-overlay" viewBox={`0 0 ${card.width} ${card.height}`} width="100%" height="100%" style={{ pointerEvents: 'none' }} data-testid="card-overlay">
             {slots ? slots.centres.map((c, i) => {
               const cy = card.height - c.y;
               const bad = slots.issues.length > 0;
@@ -168,18 +168,22 @@ export function Canvas2D({ doc, textPath, selectedId, lockAspect, onPlaceholder 
               return (
                 <g key={i} data-testid={`slot-ghost-${i + 1}`}>
                   <rect x={c.x - slots.shankHalf} y={cy - slots.slotLength} width={2 * slots.shankHalf} height={slots.slotLength} fill="none" stroke={col} strokeWidth={0.4} strokeDasharray="1.5 1" />
-                  <circle cx={c.x} cy={cy} r={slots.headR} fill={bad ? 'rgba(192,57,43,.12)' : 'rgba(59,111,182,.12)'} stroke={col} strokeWidth={0.5} strokeDasharray="1.5 1" pointerEvents="all" cursor="move" data-testid={`slot-handle-${i + 1}`} title={`Asola ${i + 1} (sul retro): trascina per spostarla`} onPointerDown={(e) => begin(e, { kind: 'slot', k: (i + 1) as 1 | 2 })} />
-                  <text x={c.x} y={cy + 1} fill={col} pointerEvents="none">{i + 1}</text>
+                  <circle cx={c.x} cy={cy} r={slots.headR} fill={bad ? 'rgba(192,57,43,.12)' : 'rgba(59,111,182,.12)'} stroke={col} strokeWidth={0.5} strokeDasharray="1.5 1" style={{ pointerEvents: 'all', cursor: 'move' }} data-testid={`slot-handle-${i + 1}`} onPointerDown={(e) => begin(e, { kind: 'slot', k: (i + 1) as 1 | 2 })}>
+                    <title>{`Asola ${i + 1} (sul retro): trascina per spostarla`}</title>
+                  </circle>
+                  <text x={c.x} y={cy + 1} fill={col} style={{ pointerEvents: 'none' }}>{i + 1}</text>
                 </g>
               );
             }) : null}
             {sel && selSize ? (
               <g transform={`translate(${sel.x} ${sel.y}) rotate(${sel.rotation})`} data-testid="handles">
                 {Object.entries(HANDLES).map(([name, d]) => (
-                  <rect key={name} x={d.sx * (selSize.w / 2 + 0.8) - hs / 2} y={d.sy * (selSize.h / 2 + 0.8) - hs / 2} width={hs} height={hs} fill="#fff" stroke="#C78F56" strokeWidth={0.5} pointerEvents="all" cursor={`${name}-resize`} data-testid={`handle-${name}`} onPointerDown={(e) => startResize(e, name)} />
+                  <rect key={name} x={d.sx * (selSize.w / 2 + 0.8) - hs / 2} y={d.sy * (selSize.h / 2 + 0.8) - hs / 2} width={hs} height={hs} fill="#fff" stroke="#C78F56" strokeWidth={0.5} style={{ pointerEvents: 'all', cursor: `${name}-resize` }} data-testid={`handle-${name}`} onPointerDown={(e) => startResize(e, name)} />
                 ))}
-                <line x1={0} y1={-selSize.h / 2 - 0.8} x2={0} y2={-selSize.h / 2 - 0.8 - 14 / ppm} stroke="#C78F56" strokeWidth={0.4} pointerEvents="none" />
-                <circle cx={0} cy={-selSize.h / 2 - 0.8 - 14 / ppm} r={hs / 1.6} fill="#C78F56" stroke="#fff" strokeWidth={0.4} pointerEvents="all" cursor="grab" data-testid="handle-rotate" title="Ruota" onPointerDown={(e) => begin(e, { kind: 'rotate', id: sel.id })} />
+                <line x1={0} y1={-selSize.h / 2 - 0.8} x2={0} y2={-selSize.h / 2 - 0.8 - 14 / ppm} stroke="#C78F56" strokeWidth={0.4} style={{ pointerEvents: 'none' }} />
+                <circle cx={0} cy={-selSize.h / 2 - 0.8 - 14 / ppm} r={hs / 1.6} fill="#C78F56" stroke="#fff" strokeWidth={0.4} style={{ pointerEvents: 'all', cursor: 'grab' }} data-testid="handle-rotate" onPointerDown={(e) => begin(e, { kind: 'rotate', id: sel.id })}>
+                  <title>Ruota</title>
+                </circle>
               </g>
             ) : null}
           </svg>

@@ -82,7 +82,7 @@ declare namespace React {
     x?: number | string; y?: number | string; x1?: number | string; y1?: number | string; x2?: number | string; y2?: number | string;
     stroke?: string; strokeWidth?: number | string; xmlns?: string;
     cx?: number | string; cy?: number | string; r?: number | string; rx?: number | string; ry?: number | string;
-    transform?: string; strokeDasharray?: string; pointerEvents?: string; cursor?: string; preserveAspectRatio?: string;
+    transform?: string; strokeDasharray?: string; preserveAspectRatio?: string;
     opacity?: number | string; fillOpacity?: number | string; vectorEffect?: string; overflow?: string;
   }
   function useState<S>(initial: S | (() => S)): [S, Dispatch<SetStateAction<S>>];
@@ -154,6 +154,7 @@ declare module 'react/jsx-runtime' {
       line: React.SVGAttributes<SVGLineElement>;
       rect: React.SVGAttributes<SVGRectElement>;
       circle: React.SVGAttributes<SVGCircleElement>;
+      title: React.SVGAttributes<SVGElement>;
       g: React.SVGAttributes<SVGGElement>;
       text: React.SVGAttributes<SVGTextElement>;
     }
