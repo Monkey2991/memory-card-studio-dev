@@ -31,6 +31,7 @@ export const DEFAULT_ORIENTATION: Readonly<Record<SupportKind, PrintOrientation>
   tavolo: 'in-uso',
   parete: 'in-uso',
   cavalletto: 'di-fianco',
+  fessura: 'in-uso',
 };
 
 /** Rotazione propria (determinante +1) di ciascun orientamento. */
@@ -51,6 +52,10 @@ const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
  *    a (x, y, z) scambia due assi (una riflessione), quindi si invertono anche i triangoli.
  */
 export function partToMesh(part: SupportPart): Mesh {
+  if (part.plane === 'malla') {
+    if (!part.mesh) throw new Error(`La parte "${part.id}" è di tipo mesh ma non ha la mesh.`);
+    return part.mesh;
+  }
   const prism = extrudeProfile(part.profile, part.extrude, part.origin);
   if (part.plane === 'frontale') return prism;
   const pos = new Float32Array(prism.pos.length);

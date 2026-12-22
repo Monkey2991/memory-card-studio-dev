@@ -19,6 +19,7 @@ import {
   SupportError,
 } from '../geometry/supports/common.ts';
 import { EASEL_DEFAULTS, buildEasel, validateEasel } from '../geometry/supports/easelStand.ts';
+import { TABLE_SLOT_DEFAULTS, buildTableSlot, validateTableSlot } from '../geometry/supports/tableSlot.ts';
 import { TABLE_STAND_DEFAULTS, buildTableStand, validateTableStand } from '../geometry/supports/tableStand.ts';
 import { WALL_SLOT_DEFAULTS } from '../geometry/supports/wallSlot.ts';
 import {
@@ -97,6 +98,22 @@ export const SUPPORT_PARAMS: Readonly<Record<SupportKind, readonly ParamSpec[]>>
     lipWall: ['Spessore del ritegno', 'mm'],
     stabilityMargin: ['Margine di stabilità', 'mm'],
   }),
+  fessura: labelsOf(TABLE_SLOT_DEFAULTS, {
+    tiltDeg: ['Inclinazione della fessura', '°'],
+    slotWidth: ['Larghezza della fessura', 'mm'],
+    tolerance: ['Tolleranza per lato', 'mm'],
+    slotDepth: ['Profondità della fessura', 'mm'],
+    floorThickness: ['Spessore del fondo', 'mm'],
+    frontWall: ['Parete davanti alla fessura', 'mm'],
+    rearWall: ['Parete dietro la fessura', 'mm'],
+    sideWall: ['Pareti laterali', 'mm'],
+    cornerRadius: ['Raggio degli angoli', 'mm'],
+    baseWidth: ['Larghezza della base', 'mm'],
+    baseDepth: ['Profondità della base', 'mm'],
+    baseHeight: ['Altezza della base', 'mm'],
+    minWall: ['Parete minima', 'mm'],
+    stabilityMargin: ['Margine di stabilità', 'mm'],
+  }),
 };
 
 /** Parti che devono esistere in ogni supporto (identificativi dei moduli geometrici). */
@@ -104,6 +121,7 @@ export const EXPECTED_PART_IDS: Readonly<Record<SupportKind, readonly string[]>>
   tavolo: ['tavolo'],
   parete: [],
   cavalletto: ['cavalletto'],
+  fessura: ['fessura'],
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -201,9 +219,10 @@ export type SupportOutcome =
   | { ok: true; model: SupportModel; components: SupportComponents; readiness: ExportReadiness; warnings: string[] }
   | { ok: false; errors: string[] };
 
-const VALIDATORS = { tavolo: validateTableStand, cavalletto: validateEasel } as const;
-const BUILDERS = { tavolo: buildTableStand, cavalletto: buildEasel } as const;
-const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, cavalletto: EASEL_DEFAULTS } as const;
+const VALIDATORS = { tavolo: validateTableStand, cavalletto: validateEasel, fessura: validateTableSlot } as const;
+const BUILDERS = { tavolo: buildTableStand, cavalletto: buildEasel, fessura: buildTableSlot } as const;
+const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, cavalletto: EASEL_DEFAULTS, fessura: TABLE_SLOT_DEFAULTS } as const;
+type BuiltKind = keyof typeof BUILDERS;
 
 /** Errori dei parametri del fissaggio a parete (scavato nella card, quindi senza pezzo separato). */
 export const checkSupportParams = checkParams;
@@ -250,12 +269,12 @@ export function planSupport(req: SupportRequest): SupportOutcome {
   const params = req.params ?? {};
   const paramErrors = checkParams(req.kind, params);
   if (paramErrors.length > 0) return { ok: false, errors: paramErrors };
-  const merged = { ...DEFAULTS[req.kind as 'tavolo' | 'cavalletto'], ...params } as never;
+  const merged = { ...DEFAULTS[req.kind as BuiltKind], ...params } as never;
   // Problemi di scheda e parametri, tutti insieme e con le parole dei moduli geometrici.
-  const issues = (VALIDATORS[req.kind as 'tavolo' | 'cavalletto'] as (c: CardDims, p: never) => string[])(req.card, merged);
+  const issues = (VALIDATORS[req.kind as BuiltKind] as (c: CardDims, p: never) => string[])(req.card, merged);
   if (issues.length > 0) return { ok: false, errors: issues };
   try {
-    const model = (BUILDERS[req.kind as 'tavolo' | 'cavalletto'] as (c: CardDims, p?: Record<string, ParamValue>) => SupportModel)(req.card, { ...params });
+    const model = (BUILDERS[req.kind as BuiltKind] as (c: CardDims, p?: Record<string, ParamValue>) => SupportModel)(req.card, { ...params });
     const components = buildSupportComponents(model, { color: req.color, orientation: req.orientation });
     const readiness = checkExport(components);
     return { ok: true, model, components, readiness, warnings: components.warnings };

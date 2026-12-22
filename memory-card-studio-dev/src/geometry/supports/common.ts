@@ -21,19 +21,26 @@
 import type { CardSettings, CardShape, Design } from '../../domain/types.ts';
 import { edgeParts } from '../cardPaths.ts';
 import type { Polygon } from '../flatten.ts';
-import { PLA_DENSITY } from '../mesh.ts';
+import { PLA_DENSITY, type Mesh } from '../mesh.ts';
 import { SHAPE_LABELS, boundsOf, isDefaultShape, shapeOutline, signedArea } from '../shapes.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Tipi
 // ---------------------------------------------------------------------------------------------
 
-export type SupportKind = 'tavolo' | 'parete' | 'cavalletto';
+export type SupportKind = 'tavolo' | 'parete' | 'cavalletto' | 'fessura';
 
 export interface SupportPart {
   id: string;
   name: string;
-  plane: 'laterale' | 'frontale';
+  plane: 'laterale' | 'frontale' | 'malla';
+  /**
+   * Solo per `plane: 'malla'`: solido già costruito (mesh chiusa nel sistema del supporto, X larghezza,
+   * Y alto, Z profondità). `profile` è vuoto ed `extrude` vale 0.
+   */
+  mesh?: Mesh;
+  /** Gruppo di fusione: le parti dello stesso gruppo si fondono in un solo solido (solo con `independentParts`). */
+  group?: string;
   /** Posizione di inizio dell'estrusione lungo il suo asse (X per laterale, Z per frontale), in mm. */
   origin: number;
   /** Lunghezza dell'estrusione in mm (> 0). */
@@ -61,6 +68,13 @@ export interface StabilityReport {
 export interface SupportModel {
   kind: SupportKind;
   parts: SupportPart[];
+  /**
+   * Vero se le parti sono pezzi VOLUTAMENTE separati (es. due cavalletti indipendenti): si fondono
+   * solo quelle dello stesso `group` e i controlli non chiedono un unico solido.
+   */
+  independentParts?: boolean;
+  /** Vero se l'accoppiamento con la card è verificato dal modulo geometrico stesso (spine negli incavi, fessure su contorni non rettangolari): niente controllo prismatico sull'ingombro rettangolare. */
+  interlock?: boolean;
   /** Grandezze calcolate (tutte finite). */
   metrics: Record<string, number>;
   /** Presente solo per i supporti appoggiati (tavolo, cavalletto). */

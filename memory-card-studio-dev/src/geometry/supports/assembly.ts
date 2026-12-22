@@ -82,9 +82,36 @@ function overlapLength(a: SupportPart, b: SupportPart): number {
   return Math.max(0, Math.min(a.origin + a.extrude, b.origin + b.extrude) - Math.max(a.origin, b.origin));
 }
 
+/** Numero di vertici della mesh strettamente dentro il prisma laterale `env` (margine 1e-4 mm). */
+export function verticesInsidePrism(mesh: { pos: Float32Array }, env: SupportPart): number {
+  const ring = env.profile[0];
+  if (!ring) return 0;
+  const eps = 1e-4;
+  const x0 = env.origin + eps;
+  const x1 = env.origin + env.extrude - eps;
+  let count = 0;
+  for (let i = 0; i < mesh.pos.length; i += 3) {
+    const x = mesh.pos[i]!;
+    if (x <= x0 || x >= x1) continue;
+    const z = mesh.pos[i + 2]!;
+    const y = mesh.pos[i + 1]!;
+    // distanza con segno al poligono convesso antiorario: dentro se a sinistra di tutti i lati con margine eps
+    let inside = true;
+    for (let k = 0; k < ring.length && inside; k++) {
+      const a = ring[k]!;
+      const b = ring[(k + 1) % ring.length]!;
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const cross = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (z - a[0])) / len;
+      if (cross <= eps) inside = false;
+    }
+    if (inside) count++;
+  }
+  return count;
+}
+
 /** Volume della compenetrazione tra due prismi nello stesso piano; `null` se i piani sono diversi. */
 export function prismOverlapVolume(a: SupportPart, b: SupportPart): number | null {
-  if (a.plane !== b.plane) return null;
+  if (a.plane !== b.plane || a.plane === 'malla') return null;
   const length = overlapLength(a, b);
   if (length <= 0) return 0;
   return intersectionArea({ rings: a.profile }, { rings: b.profile }) * length;
@@ -115,6 +142,19 @@ export function checkSupportFit(solid: Pick<CardSolid, 'width' | 'height' | 'thi
     errors.push('Il supporto non dichiara l\'ingombro della card: interferenze non verificabili.');
   } else {
     for (const part of model.parts) {
+      if (part.plane === 'malla') {
+        // Parte costruita come mesh: nessun vertice deve cadere dentro il prisma della card.
+        // (Con `interlock` le parti entrano nella card per progetto: il controllo esatto è nel modulo geometrico.)
+        if (!model.interlock && part.mesh) {
+          const inside = verticesInsidePrism(part.mesh, env);
+          if (inside > 0) {
+            cardInterferences.push({ a: 'card', b: part.id, volumeMm3: 0 });
+            errors.push(`La card interferisce con "${part.name}": ${inside} vertici della parte cadono dentro l'ingombro della card.`);
+          }
+        }
+        continue;
+      }
+      if (model.interlock) continue;
       const v = prismOverlapVolume(env, part);
       if (v === null) warnings.push(`Parte "${part.name}" in un piano diverso dalla card: interferenza non verificata.`);
       else if (v > INTERFERENCE_TOLERANCE_MM3) {

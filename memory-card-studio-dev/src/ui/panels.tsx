@@ -257,7 +257,7 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
   const [open, setOpen] = useState<SupportKind | null>('tavolo');
   return (
     <div className="panel-body" data-testid="panel-supports">
-      <p className="hint">Abilita i supporti. Il fissaggio a parete è un'asola scavata nel retro della card (nessun supporto posteriore); il cavalletto regge la card appoggiata, senza clip; il supporto da tavolo ha anche uno schienale. Puoi vedere i pezzi montati nell'anteprima 3D «In uso».</p>
+      <p className="hint">Abilita i supporti. Il fissaggio a parete è un'asola scavata nel retro della card (nessun supporto posteriore); il cavalletto regge la card appoggiata, senza clip; il supporto da tavolo ha anche uno schienale; la base con fessura è un blocco compatto con una fessura inclinata in cui si inserisce la card. Puoi vedere i pezzi montati nell'anteprima 3D «In uso».</p>
       {SUPPORT_KINDS.map((kind) => {
         const s = doc.supports[kind];
         const fitChecks = ev?.checks.filter((c) => c.id.startsWith(`${kind}-`)) ?? [];
