@@ -32,6 +32,7 @@ export const DEFAULT_ORIENTATION: Readonly<Record<SupportKind, PrintOrientation>
   parete: 'in-uso',
   cavalletto: 'di-fianco',
   fessura: 'in-uso',
+  incastro: 'di-fianco',
 };
 
 /** Rotazione propria (determinante +1) di ciascun orientamento. */
@@ -97,7 +98,7 @@ export interface PrintPart {
 }
 
 /** Come stanno le parti tra loro: determina se servirebbe un'unione booleana. */
-export type PartRelation = 'singola' | 'a-contatto' | 'sovrapposte';
+export type PartRelation = 'singola' | 'a-contatto' | 'sovrapposte' | 'indipendenti';
 
 export interface SupportComponents {
   kind: SupportKind;
@@ -111,6 +112,8 @@ export interface SupportComponents {
   relation: PartRelation;
   /** Vero se le parti del modello sono state fuse in un unico solido. */
   fused: boolean;
+  /** Vero se le parti sono pezzi volutamente separati (ognuno fuso in sé): non vanno uniti. */
+  independent: boolean;
   /** Componenti connesse reali (per vertici condivisi) sommate su tutte le parti esportate. */
   componentCount: number;
   /** Vero se tutte le parti sono shell chiuse e senza triangoli degeneri. */
@@ -147,6 +150,29 @@ function boxOverlapVolume(a: Bounds6, b: Bounds6): number {
 export function supportSolids(model: SupportModel): { sources: { id: string; name: string; mesh: Mesh }[]; fusedMesh: Mesh | null; fuseFailure: string | null } {
   let fusedMesh: Mesh | null = null;
   let fuseFailure: string | null = null;
+  if (model.independentParts) {
+    // Pezzi voluti separati: si fonde solo dentro ogni gruppo (es. gamba + spina + nervature).
+    const groups = new Map<string, SupportPart[]>();
+    for (const part of model.parts) {
+      const key = part.group ?? part.id;
+      groups.set(key, [...(groups.get(key) ?? []), part]);
+    }
+    const sources: { id: string; name: string; mesh: Mesh }[] = [];
+    for (const [key, members] of groups) {
+      const name = members[0]!.name;
+      let mesh: Mesh;
+      if (members.length === 1 && members[0]!.plane === 'malla') mesh = partToMesh(members[0]!);
+      else if (members.every((q) => q.plane === 'laterale')) {
+        mesh = fuseParts(members);
+        const r = validateMesh(mesh);
+        if (!(r.watertight && r.nonManifoldEdges === 0 && r.degenerate === 0 && r.volume > 0 && connectedComponents(mesh) === 1)) {
+          throw new Error(`La fusione del pezzo "${name}" non ha prodotto un solido chiuso e unico.`);
+        }
+      } else throw new Error(`Il pezzo "${name}" mescola piani diversi: non fondibile.`);
+      sources.push({ id: key, name, mesh });
+    }
+    return { sources, fusedMesh: sources[0]!.mesh, fuseFailure: null };
+  }
   if (model.parts.length > 1 && model.parts.every((p) => p.plane === 'laterale')) {
     try {
       const m = fuseParts(model.parts);
@@ -175,7 +201,17 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
   if (model.parts.length === 0) throw new Error('Il supporto non ha parti.');
 
   const { sources, fusedMesh, fuseFailure } = supportSolids(model);
-  const rotated = sources.map((p) => transformMesh(p.mesh, basis));
+  let rotated = sources.map((p) => transformMesh(p.mesh, basis));
+  if (model.independentParts) {
+    // Pezzi separati: affiancati sul piatto (lungo Y di stampa) con 5 mm di distanza, ognuno con il minimo a 0.
+    let cursor = 0;
+    rotated = rotated.map((m) => {
+      const b = meshBounds(m);
+      const out = transformMesh(m, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [-b[0], cursor - b[1], -b[2]]);
+      cursor += b[4] - b[1] + 5;
+      return out;
+    });
+  }
   const all = rotated.map(meshBounds);
   const min: Vec3 = [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.min(...all.map((b) => b[2]))];
   const parts: PrintPart[] = rotated.map((m, i) => {
@@ -189,9 +225,9 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     Math.max(...parts.map((p) => p.bounds[4])),
     Math.max(...parts.map((p) => p.bounds[5])),
   ];
-  let relation: PartRelation = parts.length === 1 ? 'singola' : 'a-contatto';
+  let relation: PartRelation = parts.length === 1 ? 'singola' : model.independentParts ? 'indipendenti' : 'a-contatto';
   const components = parts.map((p) => connectedComponents(p.mesh));
-  for (let i = 0; i < parts.length && relation !== 'sovrapposte'; i++) {
+  for (let i = 0; i < parts.length && relation !== 'sovrapposte' && !model.independentParts; i++) {
     for (let j = i + 1; j < parts.length; j++) {
       if (boxOverlapVolume(parts[i]!.bounds, parts[j]!.bounds) > 0) {
         relation = 'sovrapposte';
@@ -203,7 +239,9 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
   const warnings: string[] = [...model.warnings];
   if (fuseFailure) warnings.push(fuseFailure);
   if (!valid) warnings.push('Almeno una parte non è una shell chiusa e valida: non esportare senza controllare.');
-  if (relation === 'sovrapposte') {
+  if (relation === 'indipendenti') {
+    // previsto dal progetto: nessun avviso
+  } else if (relation === 'sovrapposte') {
     warnings.push('Le parti del supporto si sovrappongono: restano shell separate e vanno unite dallo slicer (nessuna unione booleana eseguita).');
   } else if (relation === 'a-contatto') {
     warnings.push('Le parti del supporto sono impilate a contatto: restano shell separate (nessuna unione booleana eseguita).');
@@ -218,7 +256,7 @@ export function buildSupportComponents(model: SupportModel, options: ComponentOp
     `Ingombro: ${size.map((v) => v.toFixed(1)).join(' × ')} mm (X × Y × Z di stampa).`,
     ...parts.map((p) => `Parte "${p.name}": ${p.report.triangles} triangoli, ${p.report.volume.toFixed(1)} mm³.`),
   ];
-  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, fused: fusedMesh !== null, componentCount: components.reduce((a, b) => a + b, 0), valid, warnings, modelWarnings: [...model.warnings], info };
+  return { kind: model.kind, orientation, parts, size, volumeMm3, triangles, relation, fused: fusedMesh !== null, independent: model.independentParts === true, componentCount: components.reduce((a, b) => a + b, 0), valid, warnings, modelWarnings: [...model.warnings], info };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -111,6 +111,52 @@ const explain = (what: string, e: unknown): string => {
 };
 
 /** Costruisce il solido della card. Non lancia eccezioni: restituisce `ok: false` con errori comprensibili. */
+/** Guardia delle asole a parete del modello (vuota se non ci sono). */
+const bp0Guard = (model: CardModel): Polygon[] => (model.backPockets ? model.backPockets.guard.flatMap((poly) => resolveFill([poly], 'nonzero').flatMap(regionProfile)) : []);
+
+/**
+ * Incavi a strati nel retro. `layers` = regioni scavate tra `from` e `to` (quote dal retro). Tra due
+ * quote consecutive la regione scavata è l'unione degli strati che la coprono; dove cambia si chiudono
+ * le facce: soffitto (verso il basso) dove l'incavo sotto non continua, ripiano (verso l'alto) dove
+ * l'incavo comincia sopra. Il fondo del retro è il contorno meno la regione dell'intervallo più basso.
+ */
+export function layeredCutPieces(outlineSet: { rings: Polygon[] }, layers: readonly { from: number; to: number; regions: Region[] }[]): Mesh[] {
+  const zs = [...new Set(layers.flatMap((l) => [l.from, l.to]))].sort((a, b) => a - b);
+  if (zs[0] !== 0) throw new Error('Gli incavi devono partire dal retro (z = 0).');
+  const intervals: Region[][] = [];
+  for (let k = 0; k + 1 < zs.length; k++) {
+    const mid = (zs[k]! + zs[k + 1]!) / 2;
+    const covering = layers.filter((l) => l.from < mid && l.to > mid);
+    if (covering.length === 0) {
+      intervals.push([]);
+    } else if (covering.length === 1) {
+      intervals.push(covering[0]!.regions);
+    } else {
+      intervals.push(resolveRegions(covering.map((l) => ({ rings: l.regions.flatMap(regionProfile) })), (f) => f.some(Boolean)));
+    }
+  }
+  const setOf = (regs: Region[]) => ({ rings: regs.flatMap(regionProfile) });
+  const pieces: Mesh[] = [];
+  const first = setOf(intervals[0]!);
+  pieces.push(...(first.rings.length === 0 ? [capAt(outlineSet.rings, 0, 'giu')] : resolveRegions([outlineSet, first], (f) => f[0]! && !f[1]!).map((r) => capAt(regionProfile(r), 0, 'giu'))));
+  intervals.forEach((regs, k) => {
+    for (const r of regs) pieces.push(wallsOf(regionProfile(r), zs[k]!, zs[k + 1]!, 'destra'));
+    const below = setOf(regs);
+    const above = k + 1 < intervals.length ? setOf(intervals[k + 1]!) : { rings: [] as Polygon[] };
+    const z = zs[k + 1]!;
+    if (below.rings.length === 0 && above.rings.length === 0) return;
+    if (above.rings.length === 0) {
+      for (const r of regs) pieces.push(capAt(regionProfile(r), z, 'giu'));
+    } else if (below.rings.length === 0) {
+      for (const r of intervals[k + 1]!) pieces.push(capAt(regionProfile(r), z, 'su'));
+    } else {
+      for (const r of resolveRegions([below, above], (f) => f[0]! && !f[1]!)) pieces.push(capAt(regionProfile(r), z, 'giu'));
+      for (const r of resolveRegions([below, above], (f) => !f[0]! && f[1]!)) pieces.push(capAt(regionProfile(r), z, 'su'));
+    }
+  });
+  return pieces;
+}
+
 export function buildCardSolid(model: CardModel): CardSolidOutcome {
   const errors = checkModel(model);
   if (errors.length > 0) return { ok: false, errors };
@@ -206,11 +252,40 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
     }
   }
 
+  // Incavi ciechi per i cavalletti a incastro (strati dal retro): stessi controlli delle asole.
+  let layered: { from: number; to: number; regions: Region[] }[] | undefined;
+  if (model.backSockets) {
+    const bs = model.backSockets;
+    try {
+      const layers = bs.layers.map((l) => ({ from: l.from, to: l.to, regions: l.polygons.flatMap((poly) => resolveFill([poly], 'nonzero')) }));
+      const guardSet = { rings: bs.guard.flatMap((poly) => resolveFill([poly], 'nonzero').flatMap(regionProfile)) };
+      const outside = regionsArea(resolveRegions([outlineSet, guardSet], (f) => !f[0]! && f[1]!));
+      const depthTotal = Math.max(...layers.map((l) => l.to));
+      const cutSet = { rings: layers.flatMap((l) => l.regions.flatMap(regionProfile)) };
+      if (base < depthTotal + bs.minResidual - 1e-9) {
+        blocking.push(`Gli incavi per i cavalletti a incastro richiedono una base di almeno ${(depthTotal + bs.minResidual).toFixed(1)} mm (${depthTotal.toFixed(1)} mm di incavo + ${bs.minResidual} mm di parete residua verso il fronte): la base è ${base} mm.`);
+      } else if (outside > AREA_TOLERANCE) {
+        blocking.push(`Gli incavi per i cavalletti a incastro escono dal contorno della card o restano a meno della parete minima dal bordo (${outside.toFixed(2)} mm²): la forma non li contiene.`);
+      } else if (back && intersectionArea({ rings: bp0Guard(model) }, guardSet) > AREA_TOLERANCE) {
+        blocking.push('Gli incavi dei cavalletti si sovrappongono alle asole per il fissaggio a parete: sposta le asole o cambia le dimensioni.');
+      } else {
+        const hit = engraved.filter((p) => intersectionArea(cutSet, setOf(p)) > AREA_TOLERANCE);
+        if (hit.length > 0 && base - depth < depthTotal + 0.6) {
+          blocking.push(`Gli incavi dei cavalletti incontrano l'incisione "${hit[0]!.name}": il fondo restante sarebbe sotto 0,6 mm. Sposta l'incisione o aumenta la base.`);
+        } else {
+          layered = layers;
+        }
+      }
+    } catch (e) {
+      return { ok: false, errors: [explain('Incavi per i cavalletti non convertibili', e)] };
+    }
+  }
+
   const parts: CardSolidPart[] = [];
   try {
     // Base: una sola shell chiusa, con le tasche delle incisioni e dei filo e, se presenti, le asole nel retro.
     let baseMesh: Mesh;
-    if (engraved.length === 0 && !back) {
+    if (engraved.length === 0 && !back && !layered) {
       baseMesh = extrudeProfile(regionProfile(outline), base);
     } else {
       const sets = [outlineSet, ...engraved.map(setOf)];
@@ -221,7 +296,14 @@ export function buildCardSolid(model: CardModel): CardSolidOutcome {
         ...top.map((r) => capAt(regionProfile(r), base, 'su')),
         ...pocket.flatMap((r) => [wallsOf(regionProfile(r), base - depth, base, 'destra'), capAt(regionProfile(r), base - depth, 'su')]),
       ];
-      if (back) {
+      if (layered) {
+        // Strati di incavi (anche insieme alle asole a parete): vedi layeredCutPieces.
+        const all = [...layered];
+        if (back) {
+          all.push({ from: 0, to: back.lipThickness, regions: back.lipRegions }, { from: back.lipThickness, to: back.lipThickness + back.channelDepth, regions: back.channelRegions });
+        }
+        pieces.push(...layeredCutPieces(outlineSet, all));
+      } else if (back) {
         // Fondo con le aperture a goccia, ripiano di ritenuta, pareti dei canali e loro soffitto.
         const lipSet = { rings: back.lipRegions.flatMap(regionProfile) };
         const chSet = { rings: back.channelRegions.flatMap(regionProfile) };

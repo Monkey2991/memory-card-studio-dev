@@ -14,13 +14,14 @@ import { CARD_LIMITS } from '../geometry/supports/common.ts';
 import type { PrintOrientation } from '../geometry/supports/components.ts';
 import { SUPPORT_PARAMS, type ParamValue } from './supportWorkflow.ts';
 
-export const SUPPORT_KINDS: readonly SupportKind[] = ['tavolo', 'fessura', 'parete', 'cavalletto'];
+export const SUPPORT_KINDS: readonly SupportKind[] = ['tavolo', 'fessura', 'parete', 'cavalletto', 'incastro'];
 
 export const SUPPORT_LABELS: Readonly<Record<SupportKind, string>> = {
   tavolo: 'Supporto da tavolo',
   parete: 'Fissaggio a parete',
   cavalletto: 'Cavalletto rimovibile',
   fessura: 'Base con fessura inclinata',
+  incastro: 'Cavalletti a incastro',
 };
 
 /** Impostazioni di un supporto. Il colore è sempre esplicito: i moduli geometrici non ne hanno uno predefinito. */
@@ -42,6 +43,7 @@ export const defaultSupports = (): SupportSettings => ({
   parete: { enabled: false, color: INITIAL_SUPPORT_COLOR, params: {} },
   cavalletto: { enabled: false, color: INITIAL_SUPPORT_COLOR, params: {} },
   fessura: { enabled: false, color: INITIAL_SUPPORT_COLOR, params: {} },
+  incastro: { enabled: false, color: INITIAL_SUPPORT_COLOR, params: {} },
 });
 
 export interface Doc {

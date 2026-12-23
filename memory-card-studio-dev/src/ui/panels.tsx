@@ -3,6 +3,7 @@ import { type Doc, SUPPORT_KINDS, SUPPORT_LABELS, addElement, duplicateElement, 
 import { type DownloadFile, type ExportKind, exportFile } from '../app/exporting.ts';
 import type { Evaluation } from '../app/pipeline.ts';
 import { SUPPORT_PARAMS, type ParamSpec } from '../app/supportWorkflow.ts';
+import { PEG_DEFAULTS, minBaseFor, type PegParams } from '../geometry/supports/easelPegs.ts';
 import { minBaseThickness, WALL_SLOT_DEFAULTS, type WallSlotParams } from '../geometry/supports/wallSlot.ts';
 import { CARD_PRESETS, DEFAULT_INK, textElement } from '../domain/defaults.ts';
 import { FONTS } from '../domain/fonts.ts';
@@ -236,12 +237,17 @@ function TextProps({ el, set }: { el: TextElement; set: (p: Partial<DesignElemen
 // ---------------------------------------------------------------------------------------------
 // Supporti
 
+const OPTION_LABELS: Readonly<Record<string, string>> = {
+  attrito: 'Attrito: spine con nervature (base ≥ 3,2 mm)',
+  gravita: 'Gravità: fungo e serratura (base ≥ 4,5 mm)',
+};
+
 function ParamField({ kind, spec, doc }: { kind: SupportKind; spec: ParamSpec; doc: Doc }) {
   const cur = doc.supports[kind].params[spec.key];
   const value = cur ?? spec.default;
   const setP = (v: number | string) => act((d) => setSupportParam(d, kind, spec.key, v), `${kind}:${spec.key}`);
   if (spec.options) {
-    return <SelectField label={spec.label} value={String(value)} options={spec.options.map((o) => ({ value: o, label: o }))} onChange={setP} />;
+    return <SelectField label={spec.label} value={String(value)} options={spec.options.map((o) => ({ value: o, label: OPTION_LABELS[o] ?? o }))} onChange={setP} />;
   }
   const isAuto = value === 'auto';
   const step = spec.unit === '°' ? 1 : 0.5;
@@ -257,7 +263,7 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
   const [open, setOpen] = useState<SupportKind | null>('tavolo');
   return (
     <div className="panel-body" data-testid="panel-supports">
-      <p className="hint">Abilita i supporti. Il fissaggio a parete è un'asola scavata nel retro della card (nessun supporto posteriore); il cavalletto regge la card appoggiata, senza clip; il supporto da tavolo ha anche uno schienale; la base con fessura è un blocco compatto con una fessura inclinata in cui si inserisce la card. Puoi vedere i pezzi montati nell'anteprima 3D «In uso».</p>
+      <p className="hint">Abilita i supporti. Il fissaggio a parete è un'asola scavata nel retro della card (nessun supporto posteriore); il cavalletto regge la card appoggiata, senza clip; il supporto da tavolo ha anche uno schienale; i cavalletti a incastro sono due gambe con spine che entrano in incavi nel retro; la base con fessura è un blocco compatto con una fessura inclinata in cui si inserisce la card. Puoi vedere i pezzi montati nell'anteprima 3D «In uso».</p>
       {SUPPORT_KINDS.map((kind) => {
         const s = doc.supports[kind];
         const fitChecks = ev?.checks.filter((c) => c.id.startsWith(`${kind}-`)) ?? [];
@@ -280,6 +286,21 @@ export function SupportsPanel({ doc, ev, viewSupport }: { doc: Doc; ev: Evaluati
                   <button type="button" className="btn small" data-testid="wall-fix-base" onClick={() => act((d) => setCard(d, { baseThickness: Math.min(8, Math.ceil(need * 10) / 10) }))}>Imposta la base a {(Math.ceil(need * 10) / 10).toFixed(1)} mm</button>
                 </div>
               ) : null;
+            })() : null}
+            {kind === 'incastro' && s.enabled ? (() => {
+              const cfg = { ...PEG_DEFAULTS, ...(s.params as Partial<PegParams>) };
+              const need = minBaseFor(cfg.variant, cfg);
+              return (
+                <>
+                  <small data-testid="peg-hint">Due gambe separate dalla card: le spine entrano in due incavi ciechi scavati nel retro (nessun foro sul fronte). Stampa le gambe e inseriscile nella card; «gravità» si blocca facendo scendere la card di {cfg.travel} mm.</small>
+                  {doc.design.card.baseThickness < need - 1e-9 ? (
+                    <div className="notice warn" role="alert" data-testid="peg-thin">
+                      <p>Gli incavi nel retro richiedono una base di almeno {need.toFixed(1)} mm (ora {doc.design.card.baseThickness} mm).</p>
+                      <button type="button" className="btn small" data-testid="peg-fix-base" onClick={() => act((d) => setCard(d, { baseThickness: Math.ceil(need * 10) / 10 }))}>Imposta la base a {(Math.ceil(need * 10) / 10).toFixed(1)} mm</button>
+                    </div>
+                  ) : null}
+                </>
+              );
             })() : null}
             {kind === 'parete' && s.enabled ? (
               <div className="tools" data-testid="wall-slot-tools">

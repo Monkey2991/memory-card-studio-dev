@@ -12,6 +12,7 @@ import { buildModel } from '../geometry/model.ts';
 import { checkSupportFit, type FitReport } from '../geometry/supports/assembly.ts';
 import { SupportError } from '../geometry/supports/common.ts';
 import { type WallSlotPockets, buildWallSlot } from '../geometry/supports/wallSlot.ts';
+import { PEG_DEFAULTS, planPegLayout } from '../geometry/supports/easelPegs.ts';
 import { BED_SIZE, type CardDims, type SupportKind, cardDimsFromDesign } from '../geometry/supports/common.ts';
 import type { PrintOrientation } from '../geometry/supports/components.ts';
 import type { TextPathProvider } from '../geometry/textToPath.ts';
@@ -99,8 +100,25 @@ export function planModel(req: ModelRequest): ModelOutcome {
       throw e;
     }
   }
+  let pegLayout: ReturnType<typeof planPegLayout> | undefined;
+  const pegChoice = (req.supports ?? []).find((c) => c.kind === 'incastro');
+  if (pegChoice) {
+    const bad = checkSupportParams('incastro', pegChoice.params ?? {});
+    if (bad.length > 0) return { ok: false, errors: bad.map((x) => `Supporto incastro: ${x}`) };
+    try {
+      const d0 = cardDimsFromDesign(req.design);
+      pegLayout = planPegLayout(d0, pegChoice.params as never);
+    } catch (e) {
+      if (e instanceof SupportError) return { ok: false, errors: e.message.split('\n').map((x) => `Supporto incastro: ${x}`) };
+      throw e;
+    }
+  }
   try {
     const model = buildModel(req.design, req.name, req.textPath);
+    if (pegLayout) {
+      const rw = (pegChoice!.params as { residualWall?: number } | undefined)?.residualWall;
+      model.backSockets = { layers: pegLayout.sockets.layers, guard: pegLayout.sockets.guard, minResidual: typeof rw === 'number' ? rw : PEG_DEFAULTS.residualWall };
+    }
     if (slot) model.backPockets = { lip: slot.lip, channel: slot.channel, guard: slot.guard, lipThickness: slot.lipThickness, channelDepth: slot.channelDepth };
     solidOutcome = buildCardSolid(model);
     dims = cardDimsFromDesign(req.design);
@@ -148,7 +166,11 @@ export function planModel(req: ModelRequest): ModelOutcome {
       id: `${s.kind}-interferenze`,
       label: `${s.kind}: interferenza con la card`,
       status: 'ok',
-      detail: 'La card sta nello spazio del supporto e non interferisce con nessuna parte (verifica sull\'ingombro prismatico, prudente).',
+      detail: s.model.interlock
+        ? s.model.kind === 'incastro'
+          ? `Spine e incavi: ${s.model.metrics.variant === 1 ? 'serratura a fungo (gravità)' : 'spine con nervature (attrito)'}, incavo profondo ${s.model.metrics.socketDepth!.toFixed(1)} mm su base ${solid.baseThickness} mm, parete residua davanti all'incavo ${s.model.metrics.residualFront!.toFixed(1)} mm (nessun foro sul fronte), tolleranza ${s.model.metrics.tolerance!.toFixed(2)} mm per lato. L'accoppiamento è verificato sulla geometria; la tenuta reale dipende dalla stampante e va provata sul pezzo stampato.`
+          : 'La card si inserisce nella fessura con il gioco previsto; la base è un solido a sé (verifica geometrica).'
+        : 'La card sta nello spazio del supporto e non interferisce con nessuna parte (verifica sull\'ingombro prismatico, prudente).',
     });
     for (const w of s.fit.warnings) warnings.push(`${s.kind}: ${w}`);
     for (const w of s.warnings) warnings.push(`${s.kind}: ${w}`);

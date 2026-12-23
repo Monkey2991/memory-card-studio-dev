@@ -28,7 +28,7 @@ import { SHAPE_LABELS, boundsOf, isDefaultShape, shapeOutline, signedArea } from
 // Tipi
 // ---------------------------------------------------------------------------------------------
 
-export type SupportKind = 'tavolo' | 'parete' | 'cavalletto' | 'fessura';
+export type SupportKind = 'tavolo' | 'parete' | 'cavalletto' | 'fessura' | 'incastro';
 
 export interface SupportPart {
   id: string;
@@ -65,6 +65,15 @@ export interface StabilityReport {
   massGrams: number;
 }
 
+/** Incavi ciechi da scavare nel retro della card (coordinate mesh della card: X da sinistra, Y dal basso, Z dal retro). */
+export interface SocketSpec {
+  layers: { from: number; to: number; polygons: Polygon[] }[];
+  /** Zona che deve restare dentro il contorno (incavo + parete minima). */
+  guard: Polygon[];
+  /** Profondità totale dell'incavo (dal retro). */
+  depth: number;
+}
+
 export interface SupportModel {
   kind: SupportKind;
   parts: SupportPart[];
@@ -73,6 +82,8 @@ export interface SupportModel {
    * solo quelle dello stesso `group` e i controlli non chiedono un unico solido.
    */
   independentParts?: boolean;
+  /** Incavi da scavare nel retro della card (supporti a incastro). */
+  sockets?: SocketSpec;
   /** Vero se l'accoppiamento con la card è verificato dal modulo geometrico stesso (spine negli incavi, fessure su contorni non rettangolari): niente controllo prismatico sull'ingombro rettangolare. */
   interlock?: boolean;
   /** Grandezze calcolate (tutte finite). */
@@ -113,6 +124,8 @@ export interface CardDims {
    * altezze utili (vedi `outlineProfile`). Senza contorno la scheda vale come rettangolo.
    */
   outline?: [number, number][];
+  /** Spessore della sola base (senza rilievi), in mm: serve a dimensionare gli incavi nel retro. */
+  baseThickness?: number;
 }
 
 export type SupportErrorCode = 'parametro-non-valido' | 'scheda-non-valida' | 'geometria-non-realizzabile' | 'non-stabile';
@@ -218,6 +231,7 @@ export function cardDimsFromSettings(
     width: card.width,
     height: card.height,
     thickness: card.baseThickness + Math.max(0, maxRelief),
+    baseThickness: card.baseThickness,
     ...(card.shape ? { shape: card.shape } : {}),
     ...(card.shape && !isDefaultShape(card.shape) ? { outline: shapeOutline({ shape: card.shape, width: card.width, height: card.height, cornerRadius: card.cornerRadius ?? 0 }) } : {}),
     // Solo se presente e valido: nessun valore inventato.

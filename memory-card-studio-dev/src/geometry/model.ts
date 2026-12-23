@@ -43,6 +43,12 @@ export interface CardModel {
    */
   problems?: string[];
   /** Asole a goccia scavate nel retro della scheda (fissaggio a parete). */
+  /**
+   * Incavi ciechi nel retro per i cavalletti a incastro: strati sovrapposti a partire dal retro (z = 0).
+   * `guard` è la zona che deve restare dentro il contorno (incavo + parete minima); `minResidual` è lo
+   * spessore minimo che deve restare davanti all'incavo più profondo.
+   */
+  backSockets?: { layers: { from: number; to: number; polygons: Polygon[] }[]; guard: Polygon[]; minResidual: number };
   backPockets?: { lip: Polygon[]; channel: Polygon[]; guard: Polygon[]; lipThickness: number; channelDepth: number };
 }
 

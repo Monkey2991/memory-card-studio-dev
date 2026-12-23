@@ -19,6 +19,7 @@ import {
   SupportError,
 } from '../geometry/supports/common.ts';
 import { EASEL_DEFAULTS, buildEasel, validateEasel } from '../geometry/supports/easelStand.ts';
+import { PEG_DEFAULTS, PEG_VARIANTS, buildPegEasel, validatePegEasel } from '../geometry/supports/easelPegs.ts';
 import { TABLE_SLOT_DEFAULTS, buildTableSlot, validateTableSlot } from '../geometry/supports/tableSlot.ts';
 import { TABLE_STAND_DEFAULTS, buildTableStand, validateTableStand } from '../geometry/supports/tableStand.ts';
 import { WALL_SLOT_DEFAULTS } from '../geometry/supports/wallSlot.ts';
@@ -114,6 +115,28 @@ export const SUPPORT_PARAMS: Readonly<Record<SupportKind, readonly ParamSpec[]>>
     minWall: ['Parete minima', 'mm'],
     stabilityMargin: ['Margine di stabilità', 'mm'],
   }),
+  incastro: labelsOf(
+    PEG_DEFAULTS,
+    {
+      variant: ['Variante (attrito / gravità)', ''],
+      tiltDeg: ['Inclinazione dalla verticale', '°'],
+      tolerance: ['Tolleranza per lato', 'mm'],
+      ribInterference: ['Interferenza nervature', 'mm'],
+      legSpan: ['Distanza tra le gambe', 'mm'],
+      legThickness: ['Spessore delle gambe', 'mm'],
+      pegWidth: ['Larghezza della spina', 'mm'],
+      pegHeight: ['Altezza della spina', 'mm'],
+      pegY: ['Quota della spina dal bordo inferiore', 'mm'],
+      socketDepth: ['Profondità degli incavi', 'mm'],
+      residualWall: ['Parete residua davanti all\'incavo', 'mm'],
+      travel: ['Corsa della serratura (gravità)', 'mm'],
+      memberWidth: ['Larghezza dei montanti', 'mm'],
+      topWidth: ['Larghezza della sommità', 'mm'],
+      minWall: ['Parete minima', 'mm'],
+      stabilityMargin: ['Margine di stabilità', 'mm'],
+    },
+    { variant: PEG_VARIANTS },
+  ),
 };
 
 /** Parti che devono esistere in ogni supporto (identificativi dei moduli geometrici). */
@@ -122,6 +145,7 @@ export const EXPECTED_PART_IDS: Readonly<Record<SupportKind, readonly string[]>>
   parete: [],
   cavalletto: ['cavalletto'],
   fessura: ['fessura'],
+  incastro: ['gamba-sinistra', 'gamba-destra'],
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -178,7 +202,17 @@ export function checkExport(c: SupportComponents): ExportReadiness {
   add('piatto', 'Ingombro sul piatto', fits ? 'ok' : 'errore', `${mm(w)} × ${mm(d)} × ${mm(h)} mm (piatto ${BED_SIZE} × ${BED_SIZE} mm, altezza massima ${BED_SIZE} mm).`);
 
   // Unione: si misura sulla mesh esportata (componenti connesse per vertici condivisi), non si assume.
-  if (c.componentCount === 1 && c.parts.length === 1) {
+  if (c.independent) {
+    const ok = c.componentCount === c.parts.length;
+    add(
+      'unione',
+      'Pezzi indipendenti',
+      ok ? 'ok' : 'errore',
+      ok
+        ? `${c.parts.length} pezzi separati, voluti dal progetto: ognuno è un solido unico chiuso (${c.componentCount} componenti connesse verificate sulla mesh). Si stampano separatamente e non vanno uniti.`
+        : `Ogni pezzo dovrebbe essere un solido unico: trovate ${c.componentCount} componenti per ${c.parts.length} pezzi.`,
+    );
+  } else if (c.componentCount === 1 && c.parts.length === 1) {
     add('unione', 'Unione delle parti', 'ok', c.fused ? 'Le parti del supporto sono fuse in un solo solido chiuso (1 componente connessa verificata sulla mesh).' : 'Un solo pezzo (1 componente connessa).');
   } else {
     add(
@@ -219,9 +253,9 @@ export type SupportOutcome =
   | { ok: true; model: SupportModel; components: SupportComponents; readiness: ExportReadiness; warnings: string[] }
   | { ok: false; errors: string[] };
 
-const VALIDATORS = { tavolo: validateTableStand, cavalletto: validateEasel, fessura: validateTableSlot } as const;
-const BUILDERS = { tavolo: buildTableStand, cavalletto: buildEasel, fessura: buildTableSlot } as const;
-const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, cavalletto: EASEL_DEFAULTS, fessura: TABLE_SLOT_DEFAULTS } as const;
+const VALIDATORS = { tavolo: validateTableStand, cavalletto: validateEasel, fessura: validateTableSlot, incastro: validatePegEasel } as const;
+const BUILDERS = { tavolo: buildTableStand, cavalletto: buildEasel, fessura: buildTableSlot, incastro: buildPegEasel } as const;
+const DEFAULTS = { tavolo: TABLE_STAND_DEFAULTS, cavalletto: EASEL_DEFAULTS, fessura: TABLE_SLOT_DEFAULTS, incastro: PEG_DEFAULTS } as const;
 type BuiltKind = keyof typeof BUILDERS;
 
 /** Errori dei parametri del fissaggio a parete (scavato nella card, quindi senza pezzo separato). */

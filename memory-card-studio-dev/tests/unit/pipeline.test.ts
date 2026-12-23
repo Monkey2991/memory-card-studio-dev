@@ -160,3 +160,19 @@ test('parametri: forma, spessore e dimensioni cambiano davvero la geometria', ()
   const ev = evaluate(setCard(base, { shape: 'cuore' }), textPath);
   assert.ok(ev.ok);
 });
+
+test('pipeline: base con fessura e cavalletti a incastro → vista in uso, piatto, esportazione ZIP con tutti i pezzi', async () => {
+  let d = docFromTemplate('nascita-benvenuto')!;
+  d = setCard(d, { baseThickness: 5 });
+  for (const k of ['fessura', 'incastro'] as const) d = setSupport(d, k, { enabled: true, color: '#445566' });
+  const ev = evaluate(d, textPath);
+  assert.ok(ev.ok && ev.canExport, ev.errors.join('; ') + ev.summary);
+  assert.ok(ev.uso.fessura && ev.uso.incastro, 'viste in uso presenti');
+  assert.ok(ev.piatto, 'piatto presente');
+  assert.equal(ev.uso.incastro!.items.filter((i) => i.group === 'supporto').length, 2, 'due gambe');
+  assert.equal(ev.uso.fessura!.items.filter((i) => i.group === 'supporto').length, 1, 'solo la base');
+  const input = zipInputOf(ev, d, '2026-12-23');
+  const files = unzip(Buffer.from((await exportZip(ev, d, "2026-12-23")).data));
+  assert.ok(Object.keys(files).some((k) => /gamba-sinistra.*\.stl$/.test(k)), Object.keys(files).join(','));
+  assert.ok((input.supports ?? []).length === 2);
+});

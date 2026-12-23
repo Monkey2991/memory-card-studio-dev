@@ -20,7 +20,7 @@ test('le due basi di orientamento sono rotazioni proprie', () => {
     assert.equal(isRotation(b), true);
     assert.equal(basisDeterminant(b), 1);
   }
-  assert.deepEqual({ ...DEFAULT_ORIENTATION }, { tavolo: 'in-uso', parete: 'in-uso', cavalletto: 'di-fianco', fessura: 'in-uso' });
+  assert.deepEqual({ ...DEFAULT_ORIENTATION }, { tavolo: 'in-uso', parete: 'in-uso', cavalletto: 'di-fianco', fessura: 'in-uso', incastro: 'di-fianco' });
 });
 
 test('partToMesh: volume = area × estrusione, normali verso l\'esterno, per piano laterale e frontale', () => {

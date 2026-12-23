@@ -67,6 +67,7 @@ test('cardDimsFromSettings: spessore = base + rilievo (o rilievo indicato)', () 
     width: c.width,
     height: c.height,
     thickness: c.baseThickness + c.reliefHeight,
+    baseThickness: c.baseThickness,
     cornerRadius: c.cornerRadius,
   });
   near(cardDimsFromSettings(c, 0.4).thickness, c.baseThickness + 0.4);
