@@ -56,6 +56,12 @@ Home (Categorie, Modelli consigliati, Progetti recenti, «Nuova scheda»), Model
 - *Tavolo*: base invariata più uno schienale stretto dietro la card; il fronte resta libero.
 Le verifiche sono geometriche; tenuta, attrito e stampa vanno provati sul pezzo.
 
+**Supporti aggiunti nella terza parte della Fase 8**
+- *Base con fessura* (`fessura`): solo una base rettangolare con angoli arrotondati e una fessura inclinata (tasca reale: pareti laterali piene); la card è un componente separato che si inserisce. Parametri: inclinazione, larghezza della fessura (automatica = spessore + 2 × tolleranza), tolleranza, profondità, dimensioni della base. Nessuno schienale o altra struttura. I supporti precedenti restano disponibili invariati.
+- *Cavalletti a incastro* (`incastro`): due gambe indipendenti a cornice triangolare con apertura; le spine entrano in due incavi ciechi nel retro della card (nessun foro sul fronte, parete residua ≥ 1,2 mm), indipendenti dalle asole a parete. Variante **attrito** (spine con nervature di ritenuta, tolleranza regolabile; base ≥ 3,2 mm) e variante **gravità** (spina a fungo e incavo a serratura; base ≥ 4,5 mm). Il pannello propone di portare la base al minimo necessario.
+
+**Font personalizzati** (Testo → «AGGIUNGI FONT PERSONALIZZATO»): TTF, WOFF e OTF con contorni TrueType. Non supportati (e dichiarati): OTF/CFF, WOFF2, TTC. I font restano nel browser (IndexedDB), non entrano mai nei progetti `.mcs.json` né negli ZIP; il progetto salva solo identificativo e nome. Un font con incorporamento vietato (OS/2 fsType = 2) è rifiutato; i testi diventano geometria 3D reale (nessuna dipendenza dal font sul PC di destinazione). Se il font manca all'apertura del progetto compare un avviso con il nome e l'esportazione dei testi è bloccata finché non lo si aggiunge.
+
 **Forme**: «Ondulata» rimossa (i vecchi progetti si aprono come rettangolo, con avviso); cuore simmetrico e stella a 5 punte regolari, con proporzioni naturali mantenute.
 
 **Import SVG**: forme, tracciati, trasformazioni e fori sono uniti in una sagoma; prima dell'inserimento c'è un'anteprima (sagoma, risultato sulla card, regioni, fori, avvisi) con Conferma/Annulla. Script e contenuti pericolosi sono rifiutati; i tratti (stroke) non sono convertiti.
@@ -68,7 +74,7 @@ Le verifiche sono geometriche; tenuta, attrito e stampa vanno provati sul pezzo.
 - **Manifold WASM non è integrato**: `manifold-3d` non era installabile nell'ambiente di sviluppo. Non vengono eseguite operazioni booleane tra solidi: le parti restano shell separate.
 - **three e vite non usati**: non installabili nell'ambiente; l'anteprima usa un visualizzatore WebGL scritto per il progetto e la build usa esbuild.
 - Il controllo dei tipi dell'interfaccia in sviluppo è stato fatto con un file di tipi locale per React (`shims/react.d.ts`, `tsconfig.local.json`); la verifica ufficiale è `npm run typecheck` con `@types/react` reali (CI).
-- Font: niente kerning, legature, CFF né font variabili.
+- Font: niente kerning, legature, CFF, WOFF2 né font variabili. L'app non ha un'esportazione 2D (PNG/JPEG/WebP/GIF/SVG): PNG, JPEG, WebP e GIF sono solo formati d'IMPORT delle foto; il disegno 2D usa comunque i contorni dei glifi, non il font del sistema.
 - Foto e logo diventano sagome a due livelli (nessuna gradazione di grigi o di altezza).
 - La verifica dello spessore minimo è una stima su griglia (±0,05 mm) e non controlla ponti, sbalzi o aderenza.
 - Il calcolo del modello avviene nel thread principale (card grandi con molto testo possono rallentare l'interfaccia).

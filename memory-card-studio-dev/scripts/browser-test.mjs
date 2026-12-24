@@ -645,6 +645,145 @@ await t('senza WebGL l\'anteprima 3D mostra un avviso ma l\'esportazione resta d
   HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); };
 }) });
 
+
+/** Esporta in memoria un TTF dei font dell'app come WOFF 1 (compressione zlib) per provare il caricamento WOFF. */
+function ttfToWoffBuffer(file) {
+  const buf = readFileSync(file);
+  const n = buf.readUInt16BE(4);
+  const tables = [];
+  for (let i = 0; i < n; i++) {
+    const r = 12 + i * 16;
+    const data = buf.subarray(buf.readUInt32BE(r + 8), buf.readUInt32BE(r + 8) + buf.readUInt32BE(r + 12));
+    const z = deflateSync(data);
+    tables.push({ tag: buf.toString('ascii', r, r + 4), data, comp: z.length < data.length ? z : data, sum: buf.readUInt32BE(r + 4) });
+  }
+  const head = 44 + n * 20;
+  let size = head;
+  for (const x of tables) size += (x.comp.length + 3) & ~3;
+  const out = Buffer.alloc(size);
+  out.write('wOFF', 0, 'ascii'); out.writeUInt32BE(buf.readUInt32BE(0), 4); out.writeUInt32BE(size, 8); out.writeUInt16BE(n, 12); out.writeUInt32BE(buf.length, 16);
+  let pos = head;
+  tables.forEach((x, i) => { const r = 44 + i * 20; out.write(x.tag, r, 'ascii'); out.writeUInt32BE(pos, r + 4); out.writeUInt32BE(x.comp.length, r + 8); out.writeUInt32BE(x.data.length, r + 12); out.writeUInt32BE(x.sum, r + 16); x.comp.copy(out, pos); pos += (x.comp.length + 3) & ~3; });
+  return out;
+}
+
+await t('base con fessura: si attiva, il modello è esportabile e il pannello mostra i parametri della fessura', async (page) => {
+  await page.getByTestId('tab-supporti').click();
+  await page.getByTestId('support-fessura-enabled').check();
+  await ready(page);
+  await page.getByTestId('support-fessura').getByRole('button', { name: 'Parametri' }).click();
+  await page.getByTestId('sp-fessura-tiltDeg').waitFor();
+  await page.getByTestId('sp-fessura-tolerance').waitFor();
+  await page.getByTestId('sp-fessura-tiltDeg').fill('25');
+  await page.getByTestId('sp-fessura-tiltDeg').blur();
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  await ready(page);
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), false);
+  await page.getByTestId('tab-verifiche').click();
+  await page.getByTestId('panel-checks').getByText(/fessura|Base con fessura/i).first().waitFor();
+});
+
+await t('cavalletti a incastro: base sottile → avviso e correzione; poi esportabile in entrambe le varianti', async (page) => {
+  await page.getByTestId('tab-supporti').click();
+  await page.getByTestId('support-incastro-enabled').check();
+  await page.getByTestId('peg-fix-base').waitFor({ timeout: 30000 }).catch(() => {});
+  if (await page.getByTestId('peg-fix-base').count()) await page.getByTestId('peg-fix-base').click();
+  await ready(page);
+  await page.getByTestId('support-incastro').getByRole('button', { name: 'Parametri' }).click();
+  await page.getByTestId('sp-incastro-variant').selectOption('gravita');
+  await ready(page);
+  await page.getByTestId('peg-thin').waitFor({ timeout: 30000 }).then(() => page.getByTestId('peg-fix-base').click()).catch(() => {});
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  await ready(page);
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), false, 'esportabile con variante gravità');
+  await page.getByTestId('tab-supporti').click();
+  if (!(await page.getByTestId('sp-incastro-variant').count())) await page.getByTestId('support-incastro').getByRole('button', { name: 'Parametri' }).click();
+  await page.getByTestId('sp-incastro-variant').selectOption('attrito');
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  await ready(page);
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), false, 'esportabile con variante attrito');
+});
+
+await t('font personalizzati: carico TTF e WOFF, li applico al testo, cambio e rimuovo; persistono dopo il ricaricamento; i file non validi sono rifiutati', async (page) => {
+  await page.getByTestId('tab-testo').click();
+  await page.getByTestId('font-add').waitFor();
+  // file non valido
+  await page.getByTestId('font-file').setInputFiles({ name: 'finto.ttf', mimeType: 'font/ttf', buffer: Buffer.from('non sono un font, sono testo semplice lungo abbastanza') });
+  await page.getByTestId('font-status').getByText(/non è un font riconosciuto/).waitFor();
+  // OTF/CFF dichiarato
+  const otto = Buffer.alloc(64); otto.write('OTTO', 0, 'ascii');
+  await page.getByTestId('font-file').setInputFiles({ name: 'cff.otf', mimeType: 'font/otf', buffer: otto });
+  await page.getByTestId('font-status').getByText(/CFF/).waitFor();
+  // TTF valido
+  const fontsDir = join(fileURLToPath(new URL('..', import.meta.url)), 'public', 'fonts');
+  await page.getByTestId('font-file').setInputFiles({ name: 'Lobster.ttf', mimeType: 'font/ttf', buffer: readFileSync(join(fontsDir, 'Lobster.ttf')) });
+  await page.getByTestId('font-item-0').waitFor();
+  assert.match(await page.getByTestId('font-name-0').textContent(), /Lobster/);
+  // WOFF valido
+  await page.getByTestId('font-file').setInputFiles({ name: 'Pacifico.woff', mimeType: 'font/woff', buffer: ttfToWoffBuffer(join(fontsDir, 'Pacifico.ttf')) });
+  await page.getByTestId('font-item-1').waitFor();
+  assert.match(await page.getByTestId('font-item-1').textContent(), /WOFF/);
+  // Applico al testo selezionato (seleziono un testo dalla card)
+  await page.getByTestId('add-text').click();
+  await page.getByTestId('font-use-0').click();
+  await ready(page);
+  const sel = page.locator('[data-testid=panel-element] select').first();
+  const chosen = await page.locator('[data-testid=panel-element] select option:checked').first().textContent();
+  assert.match(chosen ?? '', /Lobster|personalizzato/, `font applicato (${chosen})`);
+  // cambio con quello WOFF
+  await page.getByTestId('font-use-1').click();
+  await ready(page);
+  assert.match((await page.locator('[data-testid=panel-element] select option:checked').first().textContent()) ?? '', /Pacifico|personalizzato/);
+  // la card resta esportabile con testo 3D reale
+  await page.getByTestId('tab-esporta').click();
+  await ready(page);
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), false, 'esportabile con font personalizzato');
+  // Salvo, ricarico: il font è ancora nell'archivio del browser (IndexedDB)
+  await page.getByTestId('btn-save').click();
+  await page.reload();
+  await page.getByTestId('home').waitFor();
+  await page.getByTestId('tpl-nascita-benvenuto').click();
+  await page.getByTestId('statusbar').waitFor();
+  await ready(page);
+  await page.getByTestId('tab-testo').click();
+  await page.getByTestId('font-item-1').waitFor({ timeout: 30000 });
+  assert.equal(await page.getByTestId('font-list').locator('li').count(), 2, 'due font ancora presenti dopo il ricaricamento');
+  // Rimozione: con conferma
+  await page.getByTestId('font-remove-0').click();
+  await page.getByTestId('font-remove-confirm-0').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=font-list] li').length === 1);
+});
+
+await t('font mancante: aprendo un progetto con un font personalizzato assente compare l\'avviso con il nome e l\'esportazione è bloccata', async (page) => {
+  // Aggiungo il font, lo uso, esporto il progetto .mcs.json
+  await page.getByTestId('tab-testo').click();
+  const fontsDir = join(fileURLToPath(new URL('..', import.meta.url)), 'public', 'fonts');
+  await page.getByTestId('font-file').setInputFiles({ name: 'Cinzel.ttf', mimeType: 'font/ttf', buffer: readFileSync(join(fontsDir, 'Cinzel.ttf')) });
+  await page.getByTestId('font-item-0').waitFor();
+  await page.getByTestId('add-text').click();
+  await page.getByTestId('font-use-0').click();
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  const dl = await download(page, 'btn-export-file');
+  const json = dl.data.toString();
+  assert.ok(!/glyf|sfnt/.test(json) && json.length < 60000, 'il progetto non contiene il file del font');
+  assert.match(json, /"fonts":\[\{"id":"custom:/);
+  // Rimuovo il font dal browser e riapro il progetto
+  await page.getByTestId('tab-testo').click();
+  await page.getByTestId('font-remove-0').click();
+  await page.getByTestId('font-remove-confirm-0').click();
+  await page.getByTestId('font-missing').waitFor({ timeout: 30000 });
+  assert.match(await page.getByTestId('font-missing').textContent(), /Cinzel|non è installato/);
+  await ready(page);
+  await page.getByTestId('tab-esporta').click();
+  await ready(page);
+  await page.waitForFunction(() => document.querySelector('[data-testid=export-stl]')?.disabled === true, null, { timeout: 30000 }).catch(() => {});
+  assert.equal(await page.getByTestId('export-stl').isDisabled(), true, 'esportazione bloccata senza il font');
+});
+
 await browser.close();
 server.close();
 const failed = results.filter(([, ok]) => !ok).length;

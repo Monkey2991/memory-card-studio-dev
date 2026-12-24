@@ -5,6 +5,7 @@
  * un campo facoltativo). Il salvataggio locale usa un'interfaccia chiave/valore (localStorage nel browser) e
  * RILEGGE ciò che ha scritto: un errore (quota piena, archivio bloccato) è sempre restituito, mai taciuto.
  */
+import { customFontsMeta } from '../domain/fontRegistry.ts';
 import { INVALID_FILE_MESSAGE, parseProject, serializeProject } from '../export/projectFile.ts';
 import { type Doc, sanitizeSupports } from './appState.ts';
 
@@ -20,10 +21,10 @@ export const DRAFT_KEY = 'mcs:draft';
 export const LIBRARY_KEY = 'mcs:library';
 
 export const docToFileText = (doc: Doc): string =>
-  serializeProject({ name: doc.name, category: doc.category, template_id: doc.templateId, design: doc.design, supports: doc.supports });
+  serializeProject({ name: doc.name, category: doc.category, template_id: doc.templateId, design: doc.design, supports: doc.supports, fonts: customFontsMeta(doc.design) });
 
 /** Legge un `.mcs.json`. Lancia `Error(INVALID_FILE_MESSAGE)` se non è valido; gli avvisi riguardano i supporti scartati. */
-export function docFromFileText(text: string): { doc: Doc; warnings: string[] } {
+export function docFromFileText(text: string): { doc: Doc; warnings: string[]; fonts: { id: string; name: string }[] } {
   const p = parseProject(text);
   const { supports, warnings } = sanitizeSupports(p.supports);
   let design = p.design;
@@ -32,7 +33,7 @@ export function docFromFileText(text: string): { doc: Doc; warnings: string[] } 
     design = { ...design, card: { ...design.card, shape: 'rettangolo' } };
     warnings.push('La forma «Bordo ondulato» non è più disponibile: la scheda è stata trasformata in un rettangolo arrotondato.');
   }
-  return { doc: { name: p.name, category: p.category, templateId: p.template_id, design, supports }, warnings };
+  return { doc: { name: p.name, category: p.category, templateId: p.template_id, design, supports }, warnings, fonts: p.fonts ?? [] };
 }
 
 function writeVerified(kv: KeyValueStore, key: string, value: string): Result {

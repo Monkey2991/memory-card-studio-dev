@@ -1,4 +1,5 @@
 import type { Design, DesignElement, FillRule, Mode } from '../domain/types.ts';
+import { missingFontMessage } from '../domain/fontRegistry.ts';
 import type { Polygon } from './flatten.ts';
 import { edgeParts, cardOutlinePath } from './cardPaths.ts';
 import {
@@ -126,7 +127,7 @@ export function buildModel(design: Design, name: string, textPath: TextPathProvi
         return;
       }
       if (!tp) {
-        problems.push(`Il carattere "${el.font}" del testo "${el.name}" non è disponibile: il testo non può essere costruito.`);
+        problems.push(`Testo "${el.name}": ${missingFontMessage(el.font)}`);
         return;
       }
       if (tp.missing && tp.missing.length > 0) {

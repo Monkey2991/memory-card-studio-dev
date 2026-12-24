@@ -21,7 +21,22 @@ interface Glyph {
 const MAX_GLYPHS = 65535;
 const MAX_COMPOSITE_DEPTH = 6;
 
+/** Informazioni di denominazione e licenza lette dal font (tabelle `name` e `OS/2`), se presenti. */
+export interface FontMeta {
+  family: string;
+  subfamily: string;
+  fullName: string;
+  copyright: string;
+  /** nameID 13: testo della licenza (può essere lungo). */
+  license: string;
+  /** nameID 14: indirizzo della licenza. */
+  licenseUrl: string;
+  /** OS/2 fsType (bit di incorporamento); `null` se manca la tabella OS/2. */
+  fsType: number | null;
+}
+
 export interface TtfFont extends FontLike {
+  meta: FontMeta;
   numGlyphs: number;
   /** Indice del glifo per un punto di codice; 0 (.notdef) se assente. */
   glyphIndex(codePoint: number): number;
@@ -259,7 +274,49 @@ export function parseTtf(buffer: ArrayBuffer): TtfFont {
   };
 
   const hasGlyph = (cp: number): boolean => glyphIndex(cp) > 0;
-  return { unitsPerEm, ascender, descender, numGlyphs, glyphIndex, hasGlyph, getAdvanceWidth, getPath };
+  return { unitsPerEm, ascender, descender, numGlyphs, glyphIndex, hasGlyph, getAdvanceWidth, getPath, meta: readMeta(view, tables) };
+}
+
+/** Legge nomi e licenza. Non lancia mai: le tabelle assenti o malformate danno stringhe vuote. */
+function readMeta(view: DataView, tables: Map<string, { offset: number; length: number }>): FontMeta {
+  const meta: FontMeta = { family: '', subfamily: '', fullName: '', copyright: '', license: '', licenseUrl: '', fsType: null };
+  try {
+    const os2 = tables.get('OS/2');
+    if (os2 && os2.length >= 10) meta.fsType = view.getUint16(os2.offset + 8);
+    const nm = tables.get('name');
+    if (nm && nm.length >= 6) {
+      const count = view.getUint16(nm.offset + 2);
+      const storage = nm.offset + view.getUint16(nm.offset + 4);
+      const best = new Map<number, { score: number; text: string }>();
+      for (let i = 0; i < count; i++) {
+        const r = nm.offset + 6 + i * 12;
+        if (r + 12 > nm.offset + nm.length) break;
+        const platform = view.getUint16(r);
+        const lang = view.getUint16(r + 4);
+        const id = view.getUint16(r + 6);
+        const len = view.getUint16(r + 8);
+        const off = storage + view.getUint16(r + 10);
+        if (off + len > view.byteLength || ![0, 1, 2, 4, 5, 13, 14].includes(id)) continue;
+        let text = '';
+        if (platform === 3 || platform === 0) for (let k = 0; k + 1 < len; k += 2) text += String.fromCharCode(view.getUint16(off + k));
+        else if (platform === 1) for (let k = 0; k < len; k++) text += String.fromCharCode(view.getUint8(off + k));
+        else continue;
+        // preferenza: Windows inglese (0x409), poi qualunque Windows, poi Mac
+        const score = platform === 3 && lang === 0x409 ? 3 : platform === 3 ? 2 : 1;
+        const cur = best.get(id);
+        if (!cur || score > cur.score) best.set(id, { score, text: text.trim() });
+      }
+      meta.family = best.get(1)?.text ?? '';
+      meta.subfamily = best.get(2)?.text ?? '';
+      meta.fullName = best.get(4)?.text ?? '';
+      meta.copyright = best.get(0)?.text ?? '';
+      meta.license = best.get(13)?.text ?? '';
+      meta.licenseUrl = best.get(14)?.text ?? '';
+    }
+  } catch {
+    // metadati non leggibili: restano vuoti
+  }
+  return meta;
 }
 
 /** Converte un contorno TrueType (punti on/off-curve quadratici) in comandi M/L/Q/Z. */

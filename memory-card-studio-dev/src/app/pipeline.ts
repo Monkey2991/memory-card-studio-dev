@@ -5,6 +5,7 @@
  * scrive (`plan.solid`, `plan.supports[].components`, `buildPlateParts`); qui si fanno soltanto le
  * rotazioni rigide per mostrarle (vista "in uso") e la disposizione sul piatto, senza ricalcolare la geometria.
  */
+import { customFontsMeta } from '../domain/fontRegistry.ts';
 import type { CardSolid } from '../geometry/cardMesh.ts';
 import { bounds, type Mesh } from '../geometry/mesh.ts';
 import { IDENTITY_BASIS, transformMesh } from '../geometry/meshTools.ts';
@@ -163,7 +164,7 @@ export function zipInputOf(ev: Evaluation, doc: Doc, date?: string): ModelZipInp
   return {
     solid: ev.plan.solid,
     supports: ev.plan.supports.map((s) => ({ name: SUPPORT_LABELS[s.kind], components: s.components })),
-    project: { name: doc.name, category: doc.category, template_id: doc.templateId, design: doc.design, supports: doc.supports },
+    project: { name: doc.name, category: doc.category, template_id: doc.templateId, design: doc.design, supports: doc.supports, fonts: customFontsMeta(doc.design) },
     ...(date ? { date } : {}),
   };
 }

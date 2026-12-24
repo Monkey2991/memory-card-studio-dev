@@ -6,7 +6,8 @@ import { SUPPORT_PARAMS, type ParamSpec } from '../app/supportWorkflow.ts';
 import { PEG_DEFAULTS, minBaseFor, type PegParams } from '../geometry/supports/easelPegs.ts';
 import { minBaseThickness, WALL_SLOT_DEFAULTS, type WallSlotParams } from '../geometry/supports/wallSlot.ts';
 import { CARD_PRESETS, DEFAULT_INK, textElement } from '../domain/defaults.ts';
-import { FONTS } from '../domain/fonts.ts';
+import { fontOptions } from '../domain/fontRegistry.ts';
+import { useFontUi } from './fontUi.ts';
 import type { CardShape, DesignElement, EdgeMode, FrameStyle, IconElement, Mode, TextAlign, TextElement } from '../domain/types.ts';
 import type { SupportKind } from '../geometry/supports/common.ts';
 import { AreaField, ColorField, NumberField, Section, SelectField, Segmented, TextField, Toggle } from './controls.tsx';
@@ -222,10 +223,13 @@ function TextSize({ el, textPath, set }: { el: TextElement; textPath: TextPathPr
 }
 
 function TextProps({ el, set }: { el: TextElement; set: (p: Partial<DesignElement> & Record<string, unknown>, key?: string) => void }) {
+  const fu = useFontUi();
+  const options = fontOptions(fu.userFonts).map((f) => ({ value: f.id, label: f.label }));
+  if (!options.some((o) => o.value === el.font)) options.push({ value: el.font, label: `⚠ Font mancante (${fu.missing.find((m) => m.id === el.font)?.name ?? el.font})` });
   return (
     <Section title="Testo">
       <AreaField label="Contenuto" value={el.text} testId="el-text" onChange={(v) => set({ text: v, ...(el.name === el.text.split('\n')[0]!.slice(0, 24) ? { name: v.split('\n')[0]!.slice(0, 24) || 'Testo' } : {}) }, 'text')} />
-      <SelectField label="Carattere" value={el.font} testId="el-font" options={FONTS.map((f) => ({ value: f.id, label: `${f.label} · ${f.style}` }))} onChange={(v) => set({ font: v })} />
+      <SelectField label="Carattere" value={el.font} testId="el-font" options={options} onChange={(v) => set({ font: v })} />
       <NumberField label="Dimensione" unit="mm" value={el.fontSize} min={2} max={60} step={0.5} testId="el-fontsize" onChange={(v) => set({ fontSize: v }, 'fs')} />
       <Segmented<TextAlign> label="Allineamento" value={el.align} options={[{ value: 'left', label: 'Sinistra' }, { value: 'center', label: 'Centro' }, { value: 'right', label: 'Destra' }]} onChange={(v) => set({ align: v })} />
       <NumberField label="Interlinea" value={el.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => set({ lineHeight: v }, 'lh')} />
@@ -247,7 +251,7 @@ function ParamField({ kind, spec, doc }: { kind: SupportKind; spec: ParamSpec; d
   const value = cur ?? spec.default;
   const setP = (v: number | string) => act((d) => setSupportParam(d, kind, spec.key, v), `${kind}:${spec.key}`);
   if (spec.options) {
-    return <SelectField label={spec.label} value={String(value)} options={spec.options.map((o) => ({ value: o, label: OPTION_LABELS[o] ?? o }))} onChange={setP} />;
+    return <SelectField label={spec.label} value={String(value)} options={spec.options.map((o) => ({ value: o, label: OPTION_LABELS[o] ?? o }))} testId={`sp-${kind}-${spec.key}`} onChange={setP} />;
   }
   const isAuto = value === 'auto';
   const step = spec.unit === '°' ? 1 : 0.5;

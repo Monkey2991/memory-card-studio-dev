@@ -6,6 +6,8 @@ export const INVALID_FILE_MESSAGE =
 export type ImportedProject = Pick<Project, 'name' | 'category' | 'template_id' | 'design'> & {
   /** Impostazioni dei supporti (campo facoltativo, vedi `ProjectFile.supports`); da validare con `sanitizeSupports`. */
   supports?: unknown;
+  /** Font personalizzati usati dal progetto (solo nomi, mai i file). */
+  fonts?: { id: string; name: string }[];
 };
 
 /** Contenuto del file `.mcs.json` (JSON compatto, come nella versione originale). */
@@ -18,6 +20,7 @@ export function serializeProject(project: ImportedProject): string {
     template_id: project.template_id,
     design: project.design,
     ...(project.supports === undefined ? {} : { supports: project.supports }),
+    ...(project.fonts && project.fonts.length > 0 ? { fonts: project.fonts } : {}),
   };
   return JSON.stringify(file);
 }
@@ -48,5 +51,6 @@ export function parseProject(text: string): ImportedProject {
     template_id: data.template_id ?? null,
     design,
     ...(data.supports === undefined ? {} : { supports: data.supports }),
+    ...(Array.isArray(data.fonts) ? { fonts: data.fonts.filter((f): f is { id: string; name: string } => !!f && typeof f.id === 'string' && typeof f.name === 'string').slice(0, 50) } : {}),
   };
 }

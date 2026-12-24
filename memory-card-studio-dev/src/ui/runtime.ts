@@ -38,6 +38,22 @@ export interface FontsState {
   textPath: TextPathProvider;
   loaded: string[];
   failed: { id: string; reason: string }[];
+  /** Font incorporati letti (id → font). */
+  builtin: Map<string, TtfFont>;
+  /** Font personalizzati attivi (id → font). */
+  custom: Map<string, TtfFont>;
+  /** Identificatori di tutti i font utilizzabili. */
+  available: Set<string>;
+}
+
+/** Stato dei font con i personalizzati dati: ricostruisce il convertitore testo → tracciato. */
+export function withCustomFonts(prev: FontsState, custom: Map<string, TtfFont>): FontsState {
+  return {
+    ...prev,
+    custom,
+    available: new Set([...prev.builtin.keys(), ...custom.keys()]),
+    textPath: makeTextToPath((id) => prev.builtin.get(id) ?? custom.get(id)),
+  };
 }
 
 /** Scarica e legge i font. Un font mancante è segnalato e i testi che lo usano daranno un errore esplicito. */
@@ -55,7 +71,7 @@ export async function loadFonts(base = './', fetchFn: typeof fetch = fetch): Pro
       }
     }),
   );
-  return { textPath: makeTextToPath((id) => fonts.get(id)), loaded: [...fonts.keys()], failed };
+  return { textPath: makeTextToPath((id) => fonts.get(id)), loaded: [...fonts.keys()], failed, builtin: fonts, custom: new Map(), available: new Set(fonts.keys()) };
 }
 
 // Archivio locale ------------------------------------------------------------------------------

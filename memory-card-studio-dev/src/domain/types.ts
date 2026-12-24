@@ -148,6 +148,11 @@ export interface ProjectFile {
    * lo scrivono e lo ignorano; i file senza questo campo restano validi.
    */
   supports?: unknown;
+  /**
+   * Facoltativo (Fase 8): nome dei font personalizzati usati. Il file del font NON è incluso (licenza):
+   * serve solo a dire all'utente quale font aggiungere. I file senza questo campo restano validi.
+   */
+  fonts?: { id: string; name: string }[];
 }
 
 export interface CategoryInfo {
